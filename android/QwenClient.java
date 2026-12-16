@@ -33,7 +33,7 @@ final class QwenClient {
         pending=result;
         return session;
     }
-    String infer(String prompt,boolean page,AtomicBoolean stop) throws IOException {
+    String infer(String prompt,boolean page,boolean lite,AtomicBoolean stop) throws IOException {
         CompletableFuture<Bundle> result=new CompletableFuture<>();
         Session current=acquire(result,stop);
         try {
@@ -41,6 +41,7 @@ final class QwenClient {
             Message m=Message.obtain(null,QwenService.RUN);
             m.getData().putString("prompt",prompt);
             m.getData().putBoolean("page",page);
+            m.getData().putBoolean("lite",lite);
             m.replyTo=new Messenger(new Handler(Looper.getMainLooper(),msg->{result.complete(msg.getData());return true;}));
             synchronized(this){
                 if(current!=session||stop.get()) throw new IOException("Остановлено");

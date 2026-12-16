@@ -118,7 +118,8 @@ window.atlas = {
     );
     ctl.signal.addEventListener("abort", () => Sci.cancel());
     try {
-      if (task.mode === "pull") return await invoke("install");
+      if (task.mode === "pull")
+        return await invoke("install", { variant: task.input.variant });
       const result = await run(task, ctl.signal, (m) => {
         if (!ctl.signal.aborted && current === ctl) report(m);
       });

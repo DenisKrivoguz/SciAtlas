@@ -76,7 +76,18 @@ export function Settings({ compact = false }) {
       <div className="grid grid-cols-2 gap-3">
         {[
           ["codex", "ChatGPT", mobile ? "Вход через браузер" : "Codex", Cloud],
-          ["qwen", "Qwen", mobile ? "Qwen3 1.7B" : "Qwen3 4B", Cpu],
+          [
+            "qwen",
+            "Qwen",
+            mobile
+              ? s?.activeQwen
+                ? s.activeQwen === "lite"
+                  ? "Qwen3 0.6B"
+                  : "Qwen3 1.7B"
+                : "На устройстве"
+              : "Qwen3 4B",
+            Cpu,
+          ],
         ].map(([k, title, hint, Icon]: any) => (
           <button
             key={k}
@@ -137,7 +148,53 @@ export function Settings({ compact = false }) {
           {problem && <div role="alert">{problem}</div>}
         </>
       )}
-      {cfg.engine && s && !(mobile && cfg.engine === "codex") && (
+      {mobile &&
+        cfg.engine === "qwen" &&
+        s &&
+        (s.supported ? (
+          <div className="qwenChoices">
+            {[
+              ["lite", "Облегчённая", "0.6B", "639 МБ"],
+              ["standard", "Стандартная", "1.7B", "1,83 ГБ"],
+            ].map(([variant, title, model, size]) => {
+              const active = s.activeQwen === variant;
+              const action = s[variant]
+                ? "Выбрать"
+                : s[variant + "Partial"]
+                  ? "Продолжить"
+                  : "Скачать";
+              return (
+                <div key={variant} className="row">
+                  <div className="grow">
+                    <b>{title}</b>
+                    <small>
+                      Qwen3 {model} · {size}
+                    </small>
+                  </div>
+                  {active ? (
+                    <span className="row">
+                      <Check />
+                      Выбрана
+                    </span>
+                  ) : (
+                    <button
+                      disabled={!!busy}
+                      aria-label={action + " Qwen3 " + model}
+                      onClick={() =>
+                        run("pull", { target: "qwen", variant }, refresh)
+                      }
+                    >
+                      {action}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div>Для Qwen нужен процессор ARM64</div>
+        ))}
+      {!mobile && cfg.engine && s && (
         <div className="row inset flex-wrap">
           <b>
             {cfg.engine === "qwen"
@@ -145,11 +202,7 @@ export function Settings({ compact = false }) {
                 ? "Qwen готова к работе"
                 : s.partial
                   ? "Загрузка приостановлена"
-                  : mobile
-                    ? s.supported
-                      ? "Qwen3 1.7B"
-                      : "Требуется ARM64"
-                    : "Qwen3 4B"
+                  : "Qwen3 4B"
               : s.login
                 ? "Вход через ChatGPT выполнен"
                 : s.codex
@@ -157,17 +210,13 @@ export function Settings({ compact = false }) {
                   : "Установите Codex"}
           </b>
           <div className="grow" />
-          {cfg.engine === "qwen" && !s.qwen && (!mobile || s.supported) && (
+          {cfg.engine === "qwen" && !s.qwen && (
             <button
               className="primary"
               disabled={!!busy}
               onClick={() => run("pull", { target: "qwen" }, refresh)}
             >
-              {s.partial
-                ? "Продолжить загрузку"
-                : mobile
-                  ? "Скачать Qwen · 1,83 ГБ"
-                  : "Скачать Qwen · 2,52 ГБ"}
+              {s.partial ? "Продолжить загрузку" : "Скачать Qwen · 2,52 ГБ"}
             </button>
           )}
           {cfg.engine === "codex" && !s.codex && (

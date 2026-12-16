@@ -377,3 +377,24 @@ dialog,
     max-width: 55px;
   }
 }
+
+.qwenChoices > .row {
+  padding: 10px 0;
+  gap: 8px;
+}
+.qwenChoices > .row + .row {
+  border-top: 1px solid var(--rule);
+}
+.qwenChoices small {
+  display: block;
+  margin-top: 3px;
+}
+.qwenChoices button,
+.qwenChoices span {
+  flex-shrink: 0;
+  color: var(--blue);
+}
+.qwenChoices span {
+  font-weight: 500;
+  gap: 4px;
+}

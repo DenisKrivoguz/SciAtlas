@@ -11,15 +11,21 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 final class LocalModel {
-  static final long SIZE = 1834426016L;
-  static final String SHA = "061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a";
-  static final String SOURCE = "https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q8_0.gguf";
+  final long SIZE;
+  final String SHA, SOURCE;
+  final boolean lite;
   final File file, part;
   private long handle;
   private LlamaJNI llama;
   private volatile HttpsURLConnection download;
-  LocalModel(Context context) {
-    file = new File(context.getNoBackupFilesDir(), "qwen3-1.7b-q8.gguf");
+  LocalModel(Context context, boolean lite) {
+    this.lite=lite;
+    SIZE = lite ? 639446688L : 1834426016L;
+    SHA = lite ? "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031"
+               : "061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a";
+    SOURCE = lite ? "https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf"
+                  : "https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q8_0.gguf";
+    file = new File(context.getNoBackupFilesDir(), lite ? "qwen3-0.6b-q8.gguf" : "qwen3-1.7b-q8.gguf");
     part = new File(file+".part");
   }
   boolean ready(){return file.length()==SIZE;}

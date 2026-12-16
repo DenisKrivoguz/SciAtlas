@@ -12,10 +12,6 @@ public final class QwenService extends Service {
     private final ExecutorService queue = Executors.newSingleThreadExecutor();
     private LocalModel model;
     static final int RUN=1, STOP=2;
-    @Override public void onCreate() {
-        super.onCreate();
-        model = new LocalModel(this);
-    }
     @Override public IBinder onBind(Intent intent) {
         return new Messenger(new Handler(getMainLooper(), message -> {
             if(message.what==STOP) {
@@ -27,9 +23,14 @@ public final class QwenService extends Service {
             Messenger recipient = message.replyTo;
             String prompt = message.getData().getString("prompt","");
             boolean page = message.getData().getBoolean("page",false);
+            boolean lite = message.getData().getBoolean("lite",false);
             queue.execute(()->{
                 Message result = Message.obtain();
                 try {
+                    if(model==null || model.lite!=lite){
+                        if(model!=null)model.close();
+                        model=new LocalModel(this,lite);
+                    }
                     result.getData().putString("text",model.infer(prompt,page));
                 } catch (Exception | LinkageError problem) {
                     result.getData().putString("error",problem instanceof java.io.IOException ?
@@ -41,7 +42,7 @@ public final class QwenService extends Service {
         })).getBinder();
     }
     @Override public void onDestroy(){
-        queue.execute(model::close);
+        queue.execute(()->{if(model!=null)model.close();});
         queue.shutdown();
         super.onDestroy();
     }
