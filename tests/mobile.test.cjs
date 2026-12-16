@@ -73,3 +73,146 @@ test("Android: source URLs come from retrieved documents and excerpts must match
   assert.equal(result.length, 1);
   assert.equal(result[0].source, page.url);
 });
+const { relevant } = require("../desktop/topicMatch.cjs");
+const { candidates } = require("../android/compact.cjs");
+const search = require("../desktop/search.cjs");
+test("Personal topics filter old and incoming events independently of the venue", () => {
+  const topics = ["ГИС", "ДЗЗ", "Урбанистика", "Гидрология"];
+  for (const title of [
+    "Экономика",
+    "Личность, норма и патология",
+    "Архитектура. Городской университет",
+  ]) {
+    const row = {
+      title,
+      host: "Институт гидрологии",
+      countryCode: "RU",
+      start: "2027-01-21",
+    };
+    assert.ok(!relevant(row, topics));
+    assert.ok(
+      !search.eligible(row, { code: "RU" }, { group: "events", topics }),
+    );
+    assert.ok(relevant(row, []));
+  }
+  assert.ok(
+    relevant({ title: "Earth observation and remote sensing" }, topics),
+  );
+  assert.ok(relevant({ title: "Изучение водохранилищ" }, topics));
+  assert.ok(!relevant({ title: "Логистика" }, ["ГИС"]));
+});
+test("Android limits duplicate and unrelated documents before inference", () => {
+  const input = { group: "events", topics: ["ГИС"], q: "Карта" };
+  const pages = ["Экономика", "ГИС", "ГИС", "Карта и ГИС", "ГИС", "ГИС"].map(
+    (title, i) => ({ url: "https://example.org/" + i, title }),
+  );
+  const seen = new Set(),
+    docs = candidates([...pages, pages[3]], input, seen);
+  assert.equal(docs.length, 3);
+  assert.equal(docs[0], pages[3]);
+  assert.equal(candidates(pages, input, seen).length, 2);
+  assert.equal(candidates(pages, input, seen).length, 0);
+  assert.match(
+    compact("x".repeat(2400), {
+      mode: "search",
+      input,
+      job: { code: "RU" },
+      batch: docs,
+    }),
+    /Карта, ГИС/,
+  );
+  const x = attach(
+    {
+      items: [
+        {
+          title: "Форум",
+          theme: "ГИС",
+          matchedTopics: ["ГИС"],
+          evidence: "Экономика",
+        },
+      ],
+    },
+    pages[0],
+  ).items[0];
+  assert.ok(!relevant(x, input.topics));
+});
+test("Android preserves page one if the next Qwen request times out", async (t) => {
+  const runtime = require("../desktop/runtime.cjs");
+  const engine = require("../desktop/engine.cjs");
+  let calls = 0;
+  const input = {
+    group: "events",
+    topics: ["ГИС"],
+    countries: ["RU"],
+    from: "2027-01-01",
+    to: "2027-12-31",
+  };
+  const pages = [1, 2].map((n) => ({
+    title: "ГИС и картография " + n,
+    url: "https://example.org/" + n,
+  }));
+  for (const [mod, stubs] of [
+    [
+      runtime,
+      {
+        mobile: true,
+        ready: () => true,
+        local: async () => async () => {
+          if (calls++)
+            throw Object.assign(Error("timeout"), { modelFailure: true });
+          return JSON.stringify({
+            items: [
+              {
+                title: pages[0].title,
+                countryCode: "RU",
+                start: "2027-06-02",
+                evidence: pages[0].title,
+              },
+            ],
+          });
+        },
+        candidates,
+        attach,
+        stop: () => {},
+      },
+    ],
+    [
+      search,
+      {
+        plan: () => [{ name: "Россия", code: "RU" }],
+        supplements: async () => [],
+        retrieve: async () => pages,
+      },
+    ],
+  ]) {
+    const previous = { ...mod };
+    Object.assign(mod, stubs);
+    t.after(() => {
+      for (const k of Object.keys(stubs)) delete mod[k];
+      Object.assign(mod, previous);
+    });
+  }
+  const updates = [];
+  const r = await engine.run(
+    { mode: "search", input, settings: { engine: "qwen" } },
+    new AbortController().signal,
+    (m) => updates.push(m),
+  );
+  assert.equal(r.localProblem, "timeout");
+  assert.equal(r.items[0].source, pages[0].url);
+  const before = updates.findIndex((x) => x.items?.length);
+  assert.ok(
+    before >= 0 &&
+      before <
+        updates.findIndex((x) => String(x).includes("2/2 · example.org")),
+  );
+});
+test("Trip planner reports unknown towns instead of pretending there are no tickets", async () => {
+  await assert.rejects(
+    require("../desktop/travel.cjs").find(
+      { from: "Москва", to: "неизвестно", train: true },
+      new AbortController().signal,
+    ),
+    /Город назначения/,
+  );
+});

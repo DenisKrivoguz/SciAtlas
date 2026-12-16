@@ -78,7 +78,7 @@ final class LocalModel {
       throw new IOException("Qwen · "+(problem.getMessage()!=null && !problem.getMessage().contains("https:")?problem.getMessage():"Не удалось скачать модель"));
     }
   }
-  synchronized String infer(String prompt) throws Exception{
+  synchronized String infer(String prompt,boolean page) throws Exception{
     if(!ready())throw new IOException("Скачайте Qwen в настройках");
     // The pinned JNI library decodes each prompt in a single 2048-token batch.
     if(prompt.getBytes("UTF-8").length>1850)throw new IOException("Сократите запрос к Qwen");
@@ -86,7 +86,7 @@ final class LocalModel {
       llama=new LlamaJNI();handle=llama.nativeLoadModel(file.getPath(),4096,Math.min(4,Runtime.getRuntime().availableProcessors()),0);
       if(handle==0)throw new IOException("Qwen не запустилась. Проверьте свободную память.");
     }
-    String raw=llama.nativeComplete(handle,prompt+"\n/no_think","Только JSON по-русски.",1100,0.2f,0.9f,30,42);
+    String raw=llama.nativeComplete(handle,prompt+"\n/no_think","Только JSON по-русски.",page?360:1100,0.2f,0.9f,30,42);
     String text=new JSONObject(raw).optString("text");
     if(text.isEmpty())throw new IOException("Нет ответа Qwen");
     return text;

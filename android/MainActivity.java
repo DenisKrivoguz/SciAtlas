@@ -22,6 +22,7 @@ public class MainActivity extends Activity {
  private WebView web;
  private ChatAccount user;
  private LocalModel local;
+ private QwenClient qwen;
  private AtomicFile workspace;
  private final ExecutorService workers=Executors.newCachedThreadPool(), inference=Executors.newSingleThreadExecutor();
  private volatile AtomicBoolean stop=new AtomicBoolean();
@@ -66,8 +67,8 @@ public class MainActivity extends Activity {
    @JavascriptInterface public void external(String url){open(url);}
    @JavascriptInterface public boolean ready(){return local.ready();}
    @JavascriptInterface public void cancelLogin(){user.cancelLogin();}
-   @JavascriptInterface public void cancel(){stop.set(true);workers.execute(()->{local.cancel();user.cancel();});}
-   @JavascriptInterface public void release(){inference.execute(local::close);}
+   @JavascriptInterface public void cancel(){stop.set(true);qwen.close();workers.execute(()->{local.cancel();user.cancel();});}
+   @JavascriptInterface public void release(){inference.execute(qwen::close);}
    @JavascriptInterface public void request(int id,String op,String params){
      boolean model=op.equals("install")||op.equals("infer");
      AtomicBoolean flag=new AtomicBoolean();if(model)stop=flag;
@@ -82,7 +83,7 @@ public class MainActivity extends Activity {
            case "select":user.select(x.getString("id"));break;
            case "ask":result=user.ask(x.getString("prompt"),x.optBoolean("web"));break;
            case "install":local.install(flag,msg->js("window.sciProgress("+JSONObject.quote(msg)+")"));break;
-           case "infer":result=local.infer(x.getString("prompt"));break;
+           case "infer":result=qwen.infer(x.getString("prompt"),x.optBoolean("page"),flag);break;
            case "export":
              String ext=x.getString("ext"),text=x.getString("text");
              if(!Arrays.asList("json","txt","csv","ics").contains(ext))throw new IOException("Неизвестный формат");
@@ -164,7 +165,7 @@ public class MainActivity extends Activity {
  }
  @Override public void onCreate(Bundle b){
    super.onCreate(b);
-   user=new ChatAccount(this);local=new LocalModel(this);workspace=new AtomicFile(new File(getNoBackupFilesDir(),"workspace.json"));
+   user=new ChatAccount(this);local=new LocalModel(this);qwen=new QwenClient(this);workspace=new AtomicFile(new File(getNoBackupFilesDir(),"workspace.json"));
    getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
    web=new WebView(this);web.setBackgroundColor(Color.WHITE);
    android.widget.FrameLayout layout=new android.widget.FrameLayout(this);layout.addView(web);
@@ -204,6 +205,6 @@ public class MainActivity extends Activity {
  @Override public void onBackPressed(){web.evaluateJavascript("window.androidBack && window.androidBack()",v->{if(!"true".equals(v))moveTaskToBack(true);});}
  @Override protected void onDestroy(){
    user.cancelLogin();stop.set(true);workers.execute(()->{user.cancel();local.cancel();});workers.shutdown();
-   inference.execute(local::close);inference.shutdown();web.destroy();web=null;super.onDestroy();
+   qwen.close();inference.shutdown();web.destroy();web=null;super.onDestroy();
  }
 }

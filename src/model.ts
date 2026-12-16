@@ -1,3 +1,4 @@
+import { relevant } from "../desktop/topicMatch.cjs";
 import { topics } from "./topics";
 import { useSyncExternalStore } from "react";
 export const api = (window as any).atlas;
@@ -143,6 +144,7 @@ export function addResults(group: Kind, items: any[], criteria: any) {
   const list = [...db.entries],
     ids = new Set();
   for (const x of items) {
+    if (group === "events" && !relevant(x, criteria?.topics)) continue;
     const key = (y: any) =>
       y.title
         .normalize("NFKC")
@@ -234,6 +236,12 @@ export const autoTags = () =>
   topics(db.papers).filter((x) => !db.ignoredTopics?.includes(x));
 export const allTags = () =>
   Array.from(new Set([...autoTags(), ...Object.values(db.tags).flat()]));
+export const currentEventTopics = () =>
+  db.criteria.events?.manualTopics
+    ? db.criteria.events.topics || []
+    : allTags();
+export const eventIsVisible = (x: Entry, tags: string[]) =>
+  x.group !== "events" || relevant(x, tags);
 export function mergeTitles(list: string[]) {
   const unique = new Map(db.papers.map((v) => [v.trim().toLowerCase(), v]));
   for (const row of list) {

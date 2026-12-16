@@ -31,6 +31,7 @@ import {
   day,
   pretty,
   allTags,
+  eventIsVisible,
   pubInput,
   region,
   stages,
@@ -185,6 +186,7 @@ export function Explore({ group }: { group: Kind }) {
   const entries = stored.filter((x) => {
     if (view === "star") return x.star;
     if (view === "all") return true;
+    if (!eventIsVisible(x, criteria.topics)) return false;
     if (!x.countryCode && group === "funds") return false;
     if (!x.countryCode) return !x.source;
     if (!criteria.countries.includes(x.countryCode)) return false;
@@ -327,6 +329,8 @@ export function Explore({ group }: { group: Kind }) {
       },
       (r) => {
         const count = addResults(group, r.items, criteria);
+        if (r.localProblem)
+          return toast(r.localProblem + " · Сохранено " + count);
         setView("matching");
         toast(
           "Результатов · " +
@@ -1283,8 +1287,9 @@ function coachLabel(o, c) {
   return c + " · поезд " + (rail.estimate ? "≈ " : "от ") + cost(rail.amount);
 }
 function TripEditor({ x }: { x: Entry }) {
-  const { busy, run, toast } = useUI(),
+  const { busy, run, toast, routes, queuedTrip } = useUI(),
     t = x.trip;
+  const loading = routes.includes(x.id);
   const setT = (k, v) => change(x.id, { trip: { ...t, [k]: v } });
   const fields = params(t),
     key = JSON.stringify(fields);
@@ -1341,15 +1346,39 @@ function TripEditor({ x }: { x: Entry }) {
   const via = t.via || (automaticHub ? "Краснодар" : "");
   const check = nextCheck(t);
   const invalid =
-    !!busy ||
-    !t.from?.trim() ||
-    !t.to?.trim() ||
-    !t.depart ||
-    !t.back ||
-    t.back < t.depart ||
-    !legs.length;
+    (fields.plane || fields.train) && !t.from?.trim()
+      ? "Укажите город отправления"
+      : !t.to?.trim()
+        ? "Укажите город назначения"
+        : !t.depart
+          ? "Выберите дату выезда"
+          : !t.back
+            ? "Выберите дату возвращения"
+            : t.back < t.depart
+              ? "Возвращение должно быть не раньше выезда"
+              : !legs.length
+                ? fields.hotel
+                  ? "Для отеля нужна хотя бы одна ночь"
+                  : "Выберите транспорт или отель"
+                : "";
+  React.useEffect(() => {
+    if (api.platform !== "android" || !invalid) return;
+    const id = requestAnimationFrame(() => {
+      if (
+        filters.current?.isConnected &&
+        !filters.current.matches(":popover-open")
+      )
+        filters.current.showPopover();
+    });
+    return () => cancelAnimationFrame(id);
+  }, []);
   function search(assistant = false) {
-    if (invalid) return;
+    if (loading) return;
+    if (invalid) {
+      if (!filters.current?.matches(":popover-open"))
+        filters.current?.showPopover();
+      return;
+    }
     run(
       "trip",
       {
@@ -1374,6 +1403,7 @@ function TripEditor({ x }: { x: Entry }) {
           );
         if (rows.length && !old) pick(rows[0].leg);
       },
+      x.id,
     );
   }
   React.useEffect(() => {
@@ -1421,6 +1451,7 @@ function TripEditor({ x }: { x: Entry }) {
         ref={filters}
         onBeforeToggle={position}
       >
+        {invalid && <strong className="routeHint">{invalid}</strong>}
         <div className="tripFields">
           {Object.entries({
             from: "Откуда",
@@ -1557,7 +1588,7 @@ function TripEditor({ x }: { x: Entry }) {
           title="Фильтры поездки (⌘⇧F)"
         >
           <SlidersHorizontal />
-          {!t.from?.trim() || !t.to?.trim() ? "Указать маршрут" : "Фильтры"}
+          {invalid ? "Указать маршрут" : "Фильтры"}
           {classes.length ? " · " + classes.length : ""}
         </button>
         <small className="grow">
@@ -1568,20 +1599,27 @@ function TripEditor({ x }: { x: Entry }) {
         </small>
         <button
           className="primary"
-          disabled={invalid}
+          disabled={loading}
           onClick={() => search()}
           title="Проверить расписание и цены (⌘↩)"
         >
           {plan ? <RefreshCw /> : <Search />}
-          {plan ? "Обновить цены и маршрут" : "Подобрать маршрут и отели"}
+          {loading
+            ? "Ищу билеты и отели…"
+            : invalid ||
+              (plan ? "Обновить цены и маршрут" : "Подобрать маршрут и отели")}
         </button>
         <button
-          disabled={invalid}
+          disabled={loading || (!!busy && busy !== "Поиск объявлений")}
           onClick={() => search(true)}
           title="Дополнительный поиск в интернете на даты поездки. Нужны цена в рублях и ссылка на предложение."
         >
           <Sparkles />
-          Ещё цены через {aiName}
+          {queuedTrip === x.id
+            ? "Убрать из очереди"
+            : busy === "Поиск объявлений"
+              ? "Цены через " + aiName + " после поиска"
+              : "Ещё цены через " + aiName}
         </button>
         {plan?.ai && (
           <small
@@ -1594,6 +1632,12 @@ function TripEditor({ x }: { x: Entry }) {
           </small>
         )}
       </div>
+      {queuedTrip === x.id && (
+        <small role="status">
+          Подбор цен начнётся после поиска конференций. Можно остановить поиск
+          сверху.
+        </small>
+      )}
       {plan && (
         <div className="tripOffers">
           <div className="row flex-wrap">

@@ -1961,3 +1961,23 @@ progress {
   width: 80px;
   height: auto;
 }
+.notice .processText {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+.notice .processText small {
+  display: block;
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+  margin-top: 2px;
+}
+.notice > svg,
+.notice > button {
+  flex: none;
+}
+.routeHint {
+  color: var(--blue);
+  font-size: 13px;
+  font-weight: 550;
+}

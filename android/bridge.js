@@ -111,18 +111,28 @@ window.atlas = {
   run: async (task) => {
     if (current) throw Error("Уже выполняется запрос");
     const ctl = (current = new AbortController());
+    const limited = task.mode === "search" && task.settings.engine === "qwen";
     const timer = setTimeout(
-      () => ctl.abort(),
-      task.mode === "pull" ? 10800000 : 7200000,
+      () => ctl.abort("timeout"),
+      task.mode === "pull" ? 10800000 : limited ? 180000 : 7200000,
     );
     ctl.signal.addEventListener("abort", () => Sci.cancel());
     try {
       if (task.mode === "pull") return await invoke("install");
-      const result = await run(task, ctl.signal, report);
+      const result = await run(task, ctl.signal, (m) => {
+        if (!ctl.signal.aborted && current === ctl) report(m);
+      });
       ctl.signal.throwIfAborted();
       return result;
     } catch (error) {
-      if (ctl.signal.aborted) throw Error("Задача остановлена");
+      if (ctl.signal.aborted)
+        throw Error(
+          ctl.signal.reason === "timeout"
+            ? limited
+              ? "Поиск остановлен через 3 минуты. Найденные объявления сохранены."
+              : "Время ожидания истекло"
+            : "Задача остановлена",
+        );
       throw error;
     } finally {
       clearTimeout(timer);
@@ -143,7 +153,7 @@ window.androidBack = () => {
     return true;
   }
   const frame = document.querySelector(".frame");
-  if (frame && !frame.classList.contains("mini") && innerWidth < 740) {
+  if (frame && !frame.classList.contains("mini") && innerWidth < 990) {
     document.querySelector("header button").click();
     return true;
   }

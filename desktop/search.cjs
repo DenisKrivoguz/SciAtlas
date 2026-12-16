@@ -343,6 +343,12 @@ async function retrieve(job, input, signal) {
     : out;
 }
 function eligible(row, job, input) {
+  if (
+    input.group === "events" &&
+    input.topics?.length &&
+    !matchEventTopics(row, input.topics).length
+  )
+    return false;
   if (row.countryCode?.toUpperCase() !== job.code) return false;
   if (
     job.code === "RU" &&
@@ -626,7 +632,12 @@ async function supplements(input, signal, emit = () => {}, missed = []) {
   const accept = (rows) => {
     if (signal.aborted) return;
     const format = formats[input.type];
-    const batch = rows.filter((r) => r && (!format || r.kind === format));
+    const batch = rows.filter(
+      (r) =>
+        r &&
+        (!format || r.kind === format) &&
+        (!input.topics?.length || matchEventTopics(r, input.topics).length),
+    );
     if (batch.length) {
       acc.push(...batch);
       emit(batch);

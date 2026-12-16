@@ -345,3 +345,35 @@ dialog,
     transition: none !important;
   }
 }
+@media (max-width: 989px) and (prefers-reduced-motion: no-preference) {
+  .frame:not(.mini) nav {
+    animation: showDrawer 0.17s ease-out;
+  }
+  @keyframes showDrawer {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(0);
+    }
+  }
+}
+.frame nav {
+  touch-action: pan-y pinch-zoom;
+}
+@media (max-width: 540px) {
+  .tripActions button.primary {
+    width: 100%;
+    justify-content: center;
+  }
+  .notice {
+    padding: 6px;
+    gap: 6px;
+  }
+  .notice > button {
+    padding-inline: 6px;
+  }
+  .notice progress {
+    max-width: 55px;
+  }
+}

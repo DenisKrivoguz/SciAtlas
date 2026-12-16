@@ -165,6 +165,7 @@ function adapt(data, input, job) {
         documents: lines(x.documents),
         steps: lines(doc.submissionSteps),
         priorities: lines(x.priorities),
+        matchedTopics: topics,
         theme: txt(x.theme) || topics.join(", "),
         languages: lines(x.languages),
         attendance:

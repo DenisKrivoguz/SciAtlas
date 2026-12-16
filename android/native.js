@@ -1,5 +1,5 @@
-import { compact, attach } from "./compact.cjs";
-export { attach };
+import { compact, attach, candidates } from "./compact.cjs";
+export { attach, candidates };
 let seq = 0;
 const pending = new Map();
 window.sciReply = (id, ok, value) => {
@@ -36,8 +36,15 @@ export const codex = async (prompt, signal, progress, web) => {
 export const local = async (signal, progress) => async (prompt, context) => {
   prompt = compact(prompt, context);
   signal.throwIfAborted();
-  progress("Qwen · обработка на устройстве");
-  const answer = await invoke("infer", { prompt });
+  const page = context?.mode === "search";
+  if (!page) progress("Qwen · готовлю ответ");
+  let answer;
+  try {
+    answer = await invoke("infer", { prompt, page });
+  } catch (error) {
+    signal.throwIfAborted();
+    throw Object.assign(error, { modelFailure: true });
+  }
   signal.throwIfAborted();
   return answer;
 };

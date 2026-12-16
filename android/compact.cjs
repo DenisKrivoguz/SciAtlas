@@ -39,6 +39,11 @@ function compact(prompt, { mode, input: i, job, batch = [] } = {}) {
         i.from +
         " — " +
         i.to +
+        ". " +
+        fit(
+          [i.type, i.q, ...(i.topics || [])].filter(Boolean).join(", "),
+          260,
+        ) +
         '. Если нет совпадений, items пуст. Только JSON {"items":[{"title":"","countryCode":"","kind":"","city":"","host":"","start":"","end":"","deadline":"","fees":"","terms":"","evidence":"точная цитата"}]}.\n' +
         source(batch[0]);
       break;
@@ -99,6 +104,8 @@ function attach(parsed, page) {
       )
       .map((x) => ({
         ...x,
+        matchedTopics: [],
+        theme: "",
         source: page.url,
         sourceUrl: page.url,
         apply: "",
@@ -106,4 +113,34 @@ function attach(parsed, page) {
       })),
   };
 }
-module.exports = { compact, attach };
+// Limit expensive on-device generation to relevant, distinct pages.
+function candidates(results, input, seen, limit = 3) {
+  const { matchEventTopics } = require("../desktop/topicMatch.cjs");
+  const query = input.q?.trim().toLowerCase();
+  const ranked = [];
+  for (const page of results) {
+    if (!page.url || seen.has(page.url)) continue;
+    const body = [page.title, page.summary, page.text]
+      .filter(Boolean)
+      .join(" ");
+    const hits = matchEventTopics(
+      { title: page.title, evidence: body },
+      input.topics || [],
+    ).length;
+    if (input.group === "events" && input.topics?.length && !hits) continue;
+    const score =
+      hits * 4 +
+      Number(!!query && body.toLowerCase().includes(query)) * 3 +
+      Number(/20\d\d/.test(body));
+    ranked.push({ page, score });
+  }
+  const chosen = [];
+  for (const { page } of ranked.sort((a, b) => b.score - a.score)) {
+    if (chosen.length >= limit) break;
+    if (seen.has(page.url)) continue;
+    seen.add(page.url);
+    chosen.push(page);
+  }
+  return chosen;
+}
+module.exports = { compact, attach, candidates };

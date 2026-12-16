@@ -1,47 +1,7 @@
 // Adapted from research-memory-app catalogSearch, Opportunities, eventTopics and vite.config.
 // No dependency on the workspace or historical event data.
 const allFormats = "Все форматы";
-const vocabulary = new Map([
-  [
-    "ГИС",
-    /\bGIS\b|(?:^|[^а-я])гис(?:$|[^а-я])|геоинформ|geoinform|геопространств|geospatial/iu,
-  ],
-  [
-    "ДЗЗ",
-    /(?:^|[^а-я])дзз(?:$|[^а-я])|remote sensing|дистанционн\S* зондирован|landsat|sentinel[- ]?\d|спутников\S* (?:данн|с[ъь][её]м)|\bASTER\b/iu,
-  ],
-  [
-    "Искусственный интеллект",
-    /искусственн\S* интеллект|машинн\S* обучен|нейросет|artificial intelligence|machine learning|deep learning|geoai|random forest|neural network/iu,
-  ],
-  [
-    "Гидрология",
-    /гидролог|hydrolog|водо[её]м|оз[её]р|водохранилищ|\blakes?\b/iu,
-  ],
-  ["Ландшафтоведение", /ландшафт|landscape|геоэкосистем|geoecosystem/iu],
-  [
-    "Земной покров",
-    /land cover|\bLULC\b|земн\S* покров|растительн\S* покров/iu,
-  ],
-  ["Почвоведение", /почв|\bsoils?\b|pedolog/iu],
-  ["Урбанистика", /урбан|\burban|городск|свечение город/iu],
-  ["Климатология", /климат|climat/iu],
-  ["Агрономия", /агроном|агростресс|урожайност|agronom|crop yield/iu],
-  ["Цифровые двойники", /цифров\S* двойн|digital twins?/iu],
-
-  ["Экология", /эколог|ecolog|biodiversity|биоразнообраз/iu],
-  ["Геология", /геолог|geolog|литолог|litholog/iu],
-  ["География", /географ|geograph/iu],
-  ["Биология", /биолог|biolog|генетик|genetic/iu],
-  ["Медицина", /медицин|medicin|clinical|клиническ/iu],
-  ["Химия", /хими[яч]|chemistry/iu],
-  ["Экономика", /экономи|economics?/iu],
-  ["Физика", /физик|physics/iu],
-  ["Математика", /математик|mathematics/iu],
-  ["Педагогика", /педагог|education/iu],
-]);
-
-// Catalog entries come from organizers with different date and type conventions.
+const {matchEventTopics}=require("./topicMatch.cjs");
 function catalogDate(value) {
   const raw = String(value ?? "").trim();
   const iso = /^(\d{4})-(\d{2})-(\d{2})(?:$|T)/.exec(raw);
@@ -416,38 +376,6 @@ function searchGroups(kind, country) {
   return startingPoint
     ? groups.map((group) => group + " " + startingPoint)
     : groups;
-}
-
-function cleanTag(value) {
-  return typeof value === "string"
-    ? value
-        .normalize("NFKC")
-        .trim()
-        .replace(/^#+/u, "")
-        .trim()
-        .replace(/\s+/gu, " ")
-        .slice(0, 80)
-    : "";
-}
-const key = (value) => cleanTag(value).toLocaleLowerCase("ru");
-
-function matchEventTopics(item, topics) {
-  const assigned = new Set(
-    (Array.isArray(item.matchedTopics) ? item.matchedTopics : []).map(key),
-  );
-  const text = [item.title, item.evidence]
-    .filter((value) => typeof value === "string")
-    .join(" ")
-    .toLocaleLowerCase("ru");
-  const words = text.split(/[^\p{L}\p{N}]+/u);
-  return topics.filter(
-    (tag) =>
-      assigned.has(key(tag)) ||
-      vocabulary.get(tag)?.test(text) ||
-      (key(tag).length < 4
-        ? words.includes(key(tag))
-        : text.includes(key(tag))),
-  );
 }
 
 const prompts = {

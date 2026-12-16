@@ -9,7 +9,7 @@
 [Сборка, локальная подпись и проверка интерфейса](mac-test.md#сборка). После проверки:
 
 ```sh
-ditto -c -k --sequesterRsrc --keepParent release/mac-arm64/SciAtlas.app release/SciAtlas-0.7.0-mac-arm64.zip
+ditto -c -k --sequesterRsrc --keepParent release/mac-arm64/SciAtlas.app release/SciAtlas-0.7.1-mac-arm64.zip
 ```
 
 ## Windows x64
@@ -18,7 +18,7 @@ ditto -c -k --sequesterRsrc --keepParent release/mac-arm64/SciAtlas.app release/
 
 ## Android
 
-Установите Android Studio с JDK, Android SDK Platform 35 и Build Tools 36.0.0. При нестандартном расположении задайте `JAVA_HOME` и `ANDROID_HOME`. Выполните `npm run package:android`. Проверить установку можно через `adb install -r release/SciAtlas-0.7.0-android.apk` на отдельном тестовом устройстве.
+Установите Android Studio с JDK, Android SDK Platform 35 и Build Tools 36.0.0. При нестандартном расположении задайте `JAVA_HOME` и `ANDROID_HOME`. Выполните `npm run package:android`. Проверить установку можно через `adb install -r release/SciAtlas-0.7.1-android.apk` на отдельном тестовом устройстве.
 
 Целевая архитектура Android — ARM64. Скрипт загружает `dev.ffmpegkit-maintained:llama-android:0.1.1` с Maven Central, проверяет SHA-256 и включает нативные библиотеки с уведомлениями из `android/notices`. Модель загружается отдельно при первом выборе кнопки «Скачать Qwen».
 

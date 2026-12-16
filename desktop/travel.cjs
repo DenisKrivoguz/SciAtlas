@@ -50,7 +50,7 @@ const cities = {
   калининград: [22, "kaliningrad"],
   пятигорск: [11074, "pyatigorsk"],
 };
-function city(str) {
+function city(str = "") {
   const name = str
     .toLowerCase()
     .split(/[,·]/)
@@ -288,6 +288,20 @@ async function find(input, signal) {
       ru(back) +
       "&adults=1&children=";
     tasks.push(get(url).then((h) => hotels(h, depart, back, slug)));
+  }
+  if (!tasks.length) {
+    if (!end[0])
+      throw Error(
+        "Город назначения пока не поддерживается. Уточните город в фильтрах.",
+      );
+    if ((input.train || input.plane) && !start[0])
+      throw Error(
+        "Город отправления пока не поддерживается. Уточните город в фильтрах.",
+      );
+    if (start[0] === end[0]) throw Error("Для поездки выберите разные города.");
+    throw Error(
+      "Выберите транспорт или укажите даты с ночёвкой для поиска отеля.",
+    );
   }
   const rows = await Promise.allSettled(tasks);
   signal.throwIfAborted();

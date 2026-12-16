@@ -98,6 +98,9 @@ function clean(data, allowed) {
       (r) => url(r.url) && (!allowed || allowed.has(url(r.url))),
     );
     row.dates = item.dates || [];
+    row.matchedTopics = Array.isArray(item.matchedTopics)
+      ? item.matchedTopics.filter((t) => typeof t === "string")
+      : [];
     entries.push(row);
   }
   return entries;
@@ -176,7 +179,9 @@ async function run(task, signal, progress) {
     const jobs = search.plan(input),
       items = [],
       missed = [];
-    let reason;
+    let reason, localProblem;
+    const mobileLocal = runtime.mobile && ask;
+    const scanned = new Set();
     const extraSignal = AbortSignal.any([signal, AbortSignal.timeout(120000)]);
     const unavailable = [];
     const supplements = search
@@ -215,7 +220,16 @@ async function run(task, signal, progress) {
     async function processJob([i, job]) {
       signal.throwIfAborted();
       const report = (m) =>
-        progress(i + 1 + "/" + jobs.length + " · " + job.name + " · " + m);
+        progress(
+          i +
+            1 +
+            "/" +
+            jobs.length +
+            " · " +
+            (mobileLocal && job.country ? job.country : job.name) +
+            " · " +
+            m,
+        );
       report("Поиск");
       try {
         const ctx = {
@@ -241,6 +255,19 @@ async function run(task, signal, progress) {
           report,
           ask,
           job,
+          {
+            scanned,
+            emit(rows) {
+              const accepted = rows.filter((r) => search.eligible(r, job, ctx));
+              if (!accepted.length || signal.aborted) return;
+              merge(items, accepted);
+              progress({
+                group: input.group,
+                items: [...items],
+                criteria: input,
+              });
+            },
+          },
         );
 
         if (input.group === "events") {
@@ -293,6 +320,10 @@ async function run(task, signal, progress) {
           progress({ group: input.group, items, criteria: input });
       } catch (e) {
         signal.throwIfAborted();
+        if (mobileLocal && e.modelFailure) {
+          localProblem = e.message;
+          report("Открытые источники");
+        }
         reason = e;
         missed.push(job.name);
       }
@@ -301,11 +332,18 @@ async function run(task, signal, progress) {
     const workers = Array.from(
       { length: !ask && input.group === "events" ? 2 : 1 },
       async () => {
-        while (queue.length && !signal.aborted) await processJob(queue.shift());
+        while (queue.length && !signal.aborted && !localProblem)
+          await processJob(queue.shift());
       },
     );
-    await Promise.all([...workers, supplements]);
+    await Promise.all(workers);
+    if (!signal.aborted) progress("Проверяю открытые источники");
+    await supplements;
     signal.throwIfAborted();
+    if (localProblem) {
+      if (!items.length) throw Error(localProblem);
+      return { items, missed, unavailable, localProblem };
+    }
     if (!items.length && missed.length === jobs.length)
       throw reason || Error("Не удалось проверить источники.");
     return { items, missed, unavailable };
@@ -313,7 +351,14 @@ async function run(task, signal, progress) {
     runtime.stop();
   }
 }
-async function once({ mode, input, settings }, signal, progress, ask, job) {
+async function once(
+  { mode, input, settings },
+  signal,
+  progress,
+  ask,
+  job,
+  scan,
+) {
   if (!Object.hasOwn(actions, mode)) throw Error("Неизвестная задача");
   const web =
     ["search", "trip", "grant"].includes(mode) ||
@@ -377,6 +422,12 @@ async function once({ mode, input, settings }, signal, progress, ask, job) {
       let results = [];
       if (job) {
         results = await search.retrieve(job, input, signal);
+        if (runtime.mobile) {
+          signal.throwIfAborted();
+          const pages = runtime.candidates(results, input, scan.scanned);
+          if (!pages.length) return { items: [] };
+          results = pages;
+        }
       } else {
         const q =
           mode === "chat"
@@ -431,7 +482,14 @@ async function once({ mode, input, settings }, signal, progress, ask, job) {
         if (chunk.length) chunks.push(chunk);
         for (const [index, batch] of chunks.entries()) {
           signal.throwIfAborted();
-          progress("Qwen · материалы " + (index + 1) + "/" + chunks.length);
+          progress(
+            "Qwen · " +
+              (index + 1) +
+              "/" +
+              chunks.length +
+              " · " +
+              new URL(batch[0].url).hostname.replace(/^www\./, ""),
+          );
           try {
             const parsed = parse(
               await ask(
@@ -452,8 +510,10 @@ async function once({ mode, input, settings }, signal, progress, ask, job) {
               new Set(batch.map((x) => url(x.url))),
             );
             rows.push(...output);
+            if (runtime.mobile) scan.emit(output);
           } catch (e) {
             signal.throwIfAborted();
+            if (e.modelFailure) throw e;
             errors++;
           }
         }

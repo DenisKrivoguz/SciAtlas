@@ -1,3 +1,4 @@
+import { useDrawerGesture } from "./mobile";
 import { nextCheck, params, updatePlan } from "./tripPlan";
 import { titleSearch, displayTitle } from "./eventText";
 import React, { useEffect, useState, useRef } from "react";
@@ -65,7 +66,12 @@ import {
   Link,
 } from "./ui";
 import { Lookup } from "./Metrics";
-import { autoTags, pubInput } from "./model";
+import {
+  autoTags,
+  pubInput,
+  eventIsVisible,
+  currentEventTopics,
+} from "./model";
 import { Settings, Profile } from "./Personal";
 import { Manual, Detail, Rows, Explore, Trips } from "./Explore";
 import "./styles.css";
@@ -237,7 +243,22 @@ function Composer() {
     </div>
   );
 }
+function SearchTime({ start }: { start: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const seconds = Math.max(0, Math.floor((now - start) / 1000));
+  return (
+    <span className="searchClock" aria-label="Время поиска">
+      {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
+    </span>
+  );
+}
 function HomePage() {
+  const tags = currentEventTopics();
+  const recent = db.entries.filter((x) => eventIsVisible(x, tags));
   const { open, go } = useUI();
   const ready = db.entries.filter(
     (x) =>
@@ -308,10 +329,10 @@ function HomePage() {
             ))}
           </div>
         )}
-        {db.entries.length > 0 ? (
+        {recent.length > 0 ? (
           <div>
             <h3 className="mb-2">Последние находки</h3>
-            <Rows items={db.entries.slice(0, 4)} />
+            <Rows items={recent.slice(0, 4)} />
           </div>
         ) : (
           <button className="profileRow" onClick={() => go("profile")}>
@@ -515,6 +536,25 @@ function App() {
     [msg, message] = useState(""),
     [status, info] = useState(""),
     [error, warn] = useState("");
+  const [searchStart, startTime] = useState(0),
+    [found, setFound] = useState(0);
+  useDrawerGesture(api.platform === "android", small, collapse);
+  const [routes, setRoutes] = useState<string[]>([]);
+  const requests = useRef(new Set<string>());
+  const [fareQueue, setFareQueue] = useState<any>(null);
+  useEffect(() => {
+    if (!busy && fareQueue) {
+      setFareQueue(null);
+      const trip = db.entries.find((x) => x.id === fareQueue.id)?.trip;
+      if (
+        !trip ||
+        JSON.stringify(params(trip)) !== fareQueue.key ||
+        db.settings.engine !== fareQueue.engine
+      )
+        return toast("Маршрут или помощник изменился. Повторите поиск цен.");
+      void run("trip", fareQueue.input, fareQueue.success);
+    }
+  }, [busy, fareQueue]);
   useEffect(() => {
     let stopped = false,
       checking = false;
@@ -635,7 +675,7 @@ function App() {
     api.progress((value) => {
       if (typeof value === "string") info(value);
       else if (value.items && kinds.includes(value.group))
-        addResults(value.group, value.items, value.criteria);
+        setFound(addResults(value.group, value.items, value.criteria));
     });
   }, []);
   useEffect(() => {
@@ -659,7 +699,7 @@ function App() {
   }, []);
   const [queued, setQueued] = useState<any>(null);
   useEffect(() => {
-    if (busy || !queued) return;
+    if (busy || !queued || fareQueue) return;
     setQueued(null);
     if (
       queued.engine !== db.settings.engine ||
@@ -669,8 +709,44 @@ function App() {
         "Профиль или помощник изменился. Запустите анализ тем заново",
       );
     void run("tags", queued.input, queued.success);
-  }, [busy, queued]);
-  async function run(mode, input, success) {
+  }, [busy, queued, fareQueue]);
+  async function run(mode, input, success, tripID = "") {
+    if (
+      mode === "trip" &&
+      !input.assistant &&
+      (busy || api.platform === "android")
+    ) {
+      if (requests.current.has(tripID)) return;
+      requests.current.add(tripID);
+      setRoutes([...requests.current]);
+      try {
+        const rows = await api.refreshTrip(input);
+        success({ options: rows });
+      } catch (e) {
+        toast(fail(e));
+      } finally {
+        requests.current.delete(tripID);
+        setRoutes([...requests.current]);
+      }
+      return;
+    }
+    if (mode === "trip" && input.assistant && busy === "Поиск объявлений") {
+      if (fareQueue?.id === tripID) {
+        setFareQueue(null);
+        return;
+      }
+      if (fareQueue) return toast("В очереди уже есть другая поездка");
+      const trip = db.entries.find((x) => x.id === tripID)?.trip;
+      if (trip)
+        setFareQueue({
+          input,
+          success,
+          id: tripID,
+          key: JSON.stringify(params(trip)),
+          engine: db.settings.engine,
+        });
+      return;
+    }
     if (mode === "tags" && busy) {
       if (busy === "Анализ публикаций") return;
       setQueued(queued ? null : { input, success, engine: db.settings.engine });
@@ -703,6 +779,8 @@ function App() {
         return toast("Скачайте Qwen или выберите ChatGPT");
       }
     }
+    startTime(mode === "search" ? Date.now() : 0);
+    setFound(0);
     job(
       {
         translate: "Перевод названия",
@@ -723,15 +801,24 @@ function App() {
       success(r);
       if (!["search", "tags", "trip"].includes(mode)) toast("Готово");
     } catch (e) {
-      warn(fail(e));
+      if (fail(e) === "Задача остановлена")
+        toast(
+          mode === "search"
+            ? "Поиск остановлен. Результаты сохранены"
+            : "Задача остановлена",
+        );
+      else warn(fail(e));
     } finally {
       job("");
       info("");
     }
   }
+  const visibleTopics = currentEventTopics();
   function nav(k) {
     const [label, Icon] = pages[k];
-    const n = data.entries.filter((x) => x.group === k && !x.read).length;
+    const n = data.entries.filter(
+      (x) => x.group === k && !x.read && eventIsVisible(x, visibleTopics),
+    ).length;
     return (
       <button
         key={k}
@@ -760,7 +847,14 @@ function App() {
       {busy && (
         <div className="notice">
           <LoaderCircle className="animate-spin" />
-          {status || busy}
+          <span className="processText">
+            {status || busy}
+            {searchStart > 0 && (
+              <small>
+                Найдено {found} · <SearchTime start={searchStart} />
+              </small>
+            )}
+          </span>
           {busy === "Загрузка модели" && (
             <progress max="100" value={status.match(/(\d+)\s*%/)?.[1]} />
           )}
@@ -786,6 +880,8 @@ function App() {
         open,
         busy,
         updates,
+        routes,
+        queuedTrip: fareQueue?.id,
         tagsQueued: !!queued,
         run,
         toast,
@@ -819,6 +915,7 @@ function App() {
         <main>
           <header>
             <button
+              aria-expanded={!small}
               title="Боковая панель"
               className="plain"
               onClick={() => collapse(!small)}
