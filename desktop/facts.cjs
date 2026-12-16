@@ -1,0 +1,313 @@
+const { decodeHtml } = require("./profiles.cjs");
+const { fetchPage } = require("./photo.cjs");
+const { execFile } = require("node:child_process");
+const { existsSync } = require("node:fs");
+const unique = (list) => [...new Set(list.filter(Boolean))];
+function deadlines(s) {
+  const out = [];
+  const months =
+    "января февраля марта апреля мая июня июля августа сентября октября ноября декабря".split(
+      " ",
+    );
+  for (const m of s.matchAll(
+    /(?:^|[\s:])(\d{1,2}) ([а-я]+) (20\d\d)(?: г\.)?\s*[—–:-]\s*([^.;]{4,126})/giu,
+  )) {
+    const month = months.indexOf(m[2].toLowerCase()) + 1;
+    if (!month) continue;
+    const t = m[4],
+      date =
+        m[3] +
+        "-" +
+        String(month).padStart(2, "0") +
+        "-" +
+        m[1].padStart(2, "0");
+    if (
+      !Number.isFinite(Date.parse(date)) ||
+      !new Date(date).toISOString().startsWith(date)
+    )
+      continue;
+    const label = /^(извещение авторов|решение|уведомление авторов)/i.test(t)
+      ? "Решение"
+      : /^(оплата|уплата|внесение взнос)/i.test(t)
+        ? "Оплата"
+        : /^(при[её]м|подача|представление|окончание при[её]ма)/i.test(t)
+          ? /после доработки|финальн/i.test(t)
+            ? "Финальная версия"
+            : /аннотац/i.test(t)
+              ? "Аннотация"
+              : /тезис/i.test(t)
+                ? "Тезисы"
+                : /полн.{0,12}стат/i.test(t)
+                  ? "Полная статья"
+                  : /заяв/i.test(t)
+                    ? "Заявка"
+                    : ""
+          : /^(окончание|закрытие) регистрации/i.test(t)
+            ? "Регистрация"
+            : "";
+    if (label && !out.some((d) => d.label === label && d.date === date))
+      out.push({ label, date });
+  }
+  return out;
+}
+function facts(raw) {
+  const s = raw
+    .replace(/\s+/g, " ")
+    .replace(/&(?:nbsp|ndash|mdash);/g, " ")
+    .replace(/\s+/g, " ");
+  const free =
+    /(?:участие (?:в [^.;]{1,48} )?|стоимость участия\s*[:–—-]?\s*)бесплатн|(?:регистрационный|организационный|орг)\s*взнос(?: за участие[^.]{0,40})?\s+не (?:предусмотрен|взимается)|participation is free|no registration fee|free registration(?: for all)?(?:[.,;]|$)/i.test(
+      s,
+    );
+  const fees = [];
+  for (const m of s.matchAll(
+    /(?:организационн(?:ый|ого) взнос[а]?|орг\.?\s*взнос|регистрационный взнос|стоимость участия|registration fee)\s*([^.;:]{0,80}?)\s*(?:[:–—=-]|составляет|в размере)?\s*((?:[€$]\s*)?\d[\d ]*(?:[.,]\d+)?\s*(?:евро|руб(?:лей|ля)?|₽|€|EUR|CNY|USD|\$|тенге|KZT|BYN))/giu,
+  )) {
+    const label = m[1]
+      .trim()
+      .replace(/^(?:для|составляет)\s*/i, "")
+      .replace(/[–—:-]+$/, "")
+      .trim();
+    if (/взнос|не более|публикац|оплатить до/i.test(label)) continue;
+    fees.push(
+      [label, m[2].replace(/евро/i, "€").replace(/руб(?:лей|ля)?/i, "₽")]
+        .filter(Boolean)
+        .join(" · "),
+    );
+  }
+  for (const m of s.matchAll(
+    /(?:registration fee|conference fee)\s*[:–—-]?\s*(USD|CNY|EUR|€|\$)\s*(\d+(?:[.,]\d+)?)/gi,
+  ))
+    fees.push(m[2] + " " + m[1]);
+  const price = unique(fees).slice(0, 6);
+  const attendance =
+    /очно[-– ](?:дистанционн|заочн)|смешанн[а-я]* формат|гибридн|hybrid|in.person and online/i.test(
+      s,
+    )
+      ? /заочн/i.test(s) && !/дистанци|online|онлайн/i.test(s)
+        ? "Очно и заочно"
+        : "Очно и онлайн"
+      : /очн(?:ой|ым|ых|ого).{0,30}заочн|заочн.{0,95}очны/i.test(s)
+        ? "Очно и заочно"
+        : /(?:онлайн|он-лайн|дистанционно)(?:[.,;]|$)|дистанционн(?:ый|ая|ом|ое|ой) (?:формат|участи|режим|форм)|в (?:режиме онлайн|онлайн[- ]формате)|online conference|virtual conference/i.test(
+              s,
+            )
+          ? "Онлайн"
+          : /только очн|в очном формате|очно[йе] (?:участие|форме)|in-person only/i.test(
+                s,
+              )
+            ? "Очно"
+            : "";
+  const indexing = [];
+  for (const clause of s.split(/[.!?;]\s+/)) {
+    if (
+      !/сборник|материалы конференции|proceedings|тезисы/i.test(clause) ||
+      /журнал|не индексир|не предусмотр|ранее|прошл|предыдущ|не планир|не будет|не гарант|не подтверж|не вход/i.test(
+        clause,
+      )
+    )
+      continue;
+    for (const name of ["РИНЦ", "Scopus", "Web of Science"]) {
+      if (!clause.toLowerCase().includes(name.toLowerCase())) continue;
+      const intent =
+        /планиру|направлен|переда|рассмотр|submitted|submission|consideration|propos/i.test(
+          clause,
+        );
+      if (intent || /индекс|внесени|включ[её]н|indexed/i.test(clause))
+        indexing.push(
+          name +
+            " · " +
+            (intent ? "планируется подача" : "заявлено организатором"),
+        );
+    }
+  }
+  const languages = s.match(
+    /(?:официальные|рабочие) языки(?: конференции)?\s*[:–—-]\s*([^.;]{2,75})/i,
+  )?.[1];
+  return {
+    dates: deadlines(s),
+    attendance,
+    fees: price.length ? price.join("\n") : free ? "Бесплатно" : "",
+    indexing: unique(indexing).join("\n"),
+    languages,
+  };
+}
+const materials = (html, base) => {
+  const result = [];
+  for (const [, href, text] of html.matchAll(
+    /<a\b[^>]*?href=["']([^"']+)["'][^>]*>([\s\S]{1,1000}?)<\/a>/gi,
+  )) {
+    const label = decodeHtml(text) || href.split("/").pop();
+    const title =
+      /информационн.{0,10}письм|инф[.о]*[-_ ]?письм|info[-_ ]?letter|first announcement|call for papers|circular/i.test(
+        label,
+      )
+        ? "Информационное письмо"
+        : /требован.{0,20}(?:тезис|оформлен)|памятка участника/i.test(label)
+          ? label
+          : /сайт (?:научной |международной )?(?:конференции|конгресса|симпозиума|форума)|conference (?:web)?site|официальный сайт мероприятия|страница события|event website|conference homepage|сайт мероприятия/i.test(
+                label,
+              )
+            ? "Сайт конференции"
+            : /взнос|тариф|стоимость участия|registration fees|fees and payment/i.test(
+                  label,
+                )
+              ? "Тарифы"
+              : /публикация материалов|сборник (?:статей|тезисов|материалов)|proceedings|publication and indexing/i.test(
+                    label,
+                  )
+                ? "Публикации"
+                : "";
+    if (!title) continue;
+    try {
+      const u = new URL(href.replaceAll("&amp;", "&"), base);
+      if (
+        ["http:", "https:"].includes(u.protocol) &&
+        !u.username &&
+        !u.password &&
+        u.href !== base &&
+        !result.some((r) => r.url === u.href)
+      )
+        result.push({ title: title.slice(0, 55), url: u.href });
+    } catch {}
+  }
+  return result.slice(0, 6);
+};
+async function pdf(data, signal) {
+  const bin = [
+    "/opt/homebrew/bin/pdftotext",
+    "/usr/local/bin/pdftotext",
+    "/usr/bin/pdftotext",
+  ].find((p) => existsSync(p));
+  if (!bin || !data.subarray(0, 5).equals(Buffer.from("%PDF-"))) return "";
+  return new Promise((resolve) => {
+    const child = execFile(
+      bin,
+      ["-l", "12", "-", "-"],
+      { timeout: 6500, signal, maxBuffer: 800000 },
+      (err, out) => resolve(err ? "" : out),
+    );
+    child.stdin.on("error", () => {});
+    child.stdin.end(data);
+  });
+}
+function combine(out, extra) {
+  for (const [k, v] of Object.entries(extra))
+    if (
+      v &&
+      (!Array.isArray(v) || v.length) &&
+      (!out[k] || (k === "fees" && v.includes("·") && !out.fees.includes("·")))
+    )
+      out[k] = v;
+}
+
+async function inspect(source, signal, html, existing = [], get = fetchPage) {
+  const result = { references: [] },
+    seen = new Set(),
+    docs = [];
+  const pending = [];
+  function enqueue(links, depth) {
+    for (const r of links) {
+      if (
+        !/^https?:\/\//i.test(r?.url) ||
+        r.url === source ||
+        result.references.some((x) => x.url === r.url)
+      )
+        continue;
+      result.references.push({ title: r.title, url: r.url });
+      if (
+        depth <= 2 &&
+        /письмо|тарифы|сайт конференции|публикации|call for papers/i.test(
+          r.title,
+        )
+      )
+        pending.push({ ...r, url: r.url.replace(/^http:/, "https:"), depth });
+    }
+  }
+  const read = async ({ url, depth, title }) => {
+    if (seen.has(url) || signal.aborted) return;
+    seen.add(url);
+    const p =
+      html && url === source
+        ? { mime: "text/html", data: Buffer.from(html), src: url }
+        : await get(
+            url,
+            AbortSignal.any([signal, AbortSignal.timeout(8500)]),
+            2,
+            true,
+          );
+    let body = "";
+    if (p.mime === "application/pdf") body = await pdf(p.data, signal);
+    if (p.mime === "text/html") {
+      const page = p.data.toString();
+      if (depth < 2) enqueue(materials(page, p.src), depth + 1);
+      body = decodeHtml(page)
+        .split("О мероприятии")
+        .pop()
+        .split("Списки Поданные")[0];
+    }
+    if (!body) return;
+    docs.push({
+      url,
+      title,
+      body: body.replace(/\s+/g, " ").slice(0, 80000),
+      depth,
+    });
+  };
+  await read({ url: source, title: "Объявление", depth: 0 }).catch(() => {});
+  enqueue(existing, 1);
+  while (pending.length && seen.size < 6 && !signal.aborted) {
+    pending.sort((a, b) => a.depth - b.depth);
+    await Promise.allSettled(
+      pending.splice(0, Math.min(3, 6 - seen.size)).map(read),
+    );
+  }
+  docs.sort((a, b) => a.depth - b.depth || a.url.localeCompare(b.url));
+  for (const doc of docs) combine(result, facts(doc.body));
+  result.references = result.references.slice(0, 12);
+  return { ...result, docs };
+}
+function excerpt(body) {
+  const chunks = [body.slice(0, 650)];
+  for (const m of body.matchAll(
+    /взнос|стоимость участия|регистраци[яи]|индексир|ринц|scopus|web of science|формат участия|conference dates|registration fee|deadline|proceedings|дистанционн/gi,
+  )) {
+    if (m.index < 570) continue;
+    chunks.push(body.slice(m.index - 70, m.index + 150));
+    if (chunks.length >= 6) break;
+  }
+  return chunks.join(" … ");
+}
+async function enrich(rows, signal, notify = () => {}) {
+  const queue = rows.filter(
+    (x) => x.source && (!x.fees || !x.indexing || !x.attendance),
+  );
+  await Promise.allSettled(
+    Array.from({ length: 3 }, async () => {
+      while (queue.length && !signal.aborted) {
+        const r = queue.shift(),
+          f = await inspect(r.source, signal, undefined, r.references);
+        for (const k of ["fees", "languages", "indexing", "attendance"])
+          if (
+            f[k] &&
+            (!r[k] ||
+              (k === "fees" && f[k].includes("·") && !r[k].includes("·")))
+          )
+            r[k] = f[k];
+        if (f.dates?.length) r.dates = mergeDates(r.dates, f.dates);
+        r.references = [
+          ...new Map(
+            [...(r.references || []), ...f.references].map((l) => [l.url, l]),
+          ).values(),
+        ];
+        notify(r);
+      }
+    }),
+  );
+}
+function mergeDates(a = [], b = []) {
+  return [
+    ...new Map([...a, ...b].map((x) => [x.label + "|" + x.date, x])).values(),
+  ];
+}
+module.exports = { mergeDates, facts, materials, inspect, excerpt, enrich };

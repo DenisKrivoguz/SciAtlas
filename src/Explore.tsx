@@ -1,0 +1,2022 @@
+import { params, updatePlan, nextCheck, cabins, withCoach } from "./tripPlan";
+import {
+  TrainFront,
+  Hotel,
+  Route,
+  ArrowRightLeft,
+  TicketCheck,
+  RefreshCw,
+} from "lucide-react";
+import { displayTitle, titleSearch, eventNames } from "./eventText";
+import {
+  organizer,
+  eventCodes,
+  participation,
+  briefCost,
+  Facts,
+  agency,
+  shortTitle,
+  where,
+  concise,
+} from "./Facts";
+import { areas } from "./choices";
+import { Countries, flag, nation } from "./choices";
+import React, { useState } from "react";
+import {
+  api,
+  db,
+  patch,
+  change,
+  addResults,
+  day,
+  pretty,
+  allTags,
+  pubInput,
+  region,
+  stages,
+  sections,
+  Kind,
+  Entry,
+  id,
+} from "./model";
+import { Field, Link, Modal, Tags, Empty, useUI, Reply } from "./ui";
+import { roles } from "./Personal";
+import {
+  Search,
+  Bookmark,
+  ChevronRight,
+  CalendarPlus,
+  MapPin,
+  Plus,
+  Sparkles,
+  CalendarDays,
+  Trash2,
+  ArrowRight,
+  Landmark,
+  Plane,
+  SlidersHorizontal,
+  ChevronDown,
+  X,
+  ClipboardList,
+  ExternalLink,
+} from "lucide-react";
+const formats = {
+  funds: [
+    "Все виды",
+    "Гранты",
+    "Студенческие конкурсы",
+    "Стипендии",
+    "Премии",
+    "Стартапы",
+    "Поддержка поездок",
+  ],
+  events: [
+    "Все форматы",
+    "Конференции",
+    "Симпозиумы",
+    "Конгрессы",
+    "Семинары",
+    "Практикумы",
+    "Научные школы",
+    "Форумы",
+    "Мероприятия-спутники",
+  ],
+  mobility: [
+    "Любые возможности",
+    "Стажировки",
+    "Принимающие лаборатории",
+    "Научные школы",
+    "Экспедиции",
+    "Академические обмены",
+  ],
+};
+export const regions = () => [
+  ...new Set(
+    [region(), db.profile.home, ...db.orgs.map((x) => x.region)].filter(
+      Boolean,
+    ),
+  ),
+];
+export function Explore({ group }: { group: Kind }) {
+  const { run, busy, toast, go, open } = useUI();
+  const [view, setView] = useState("matching");
+  const filters = React.useRef<HTMLDivElement>(null);
+  const filterButton = React.useRef<HTMLButtonElement>(null);
+  const filterId = React.useId();
+  const [expanded, setExpanded] = useState(false);
+  React.useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if (
+        e.metaKey &&
+        e.shiftKey &&
+        e.code === "KeyF" &&
+        !document.querySelector("dialog[open]")
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        filterButton.current?.click();
+      }
+    }
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, []);
+
+  const saved = db.criteria[group] || {};
+  const year = new Date().getFullYear() + 1;
+  const preset = saved.period || (saved.from || saved.to ? "custom" : "12");
+  const now = new Date(),
+    end = new Date(now);
+  if (["3", "6", "12"].includes(preset)) {
+    end.setMonth(now.getMonth() + Number(preset) + 1, 0);
+    end.setDate(Math.min(now.getDate(), end.getDate()));
+  }
+  const dates =
+    preset === "custom"
+      ? { from: saved.from, to: saved.to }
+      : preset === "year"
+        ? { from: year + "-01-01", to: year + "-12-31" }
+        : { from: day(now), to: day(end) };
+  const periods = [
+    ["3", "3 месяца"],
+    ["6", "Полгода"],
+    ["12", "Год"],
+    ["year", year + " год"],
+    ["custom", "Свои даты"],
+  ];
+  const topicKey = (s: string) =>
+    s.normalize("NFKC").trim().replace(/\s+/gu, " ").toLocaleLowerCase("ru");
+  const uniqueTopics = (values: string[]) => [
+    ...new Map(
+      values.filter((x) => x.trim()).map((x) => [topicKey(x), x.trim()]),
+    ).values(),
+  ];
+  const criteria = {
+    ...saved,
+    ...dates,
+    countries: saved.countries || ["RU"],
+    scope: saved.scope || "Все уровни",
+    region:
+      group === "funds" &&
+      (saved.countries || ["RU"]).length === 1 &&
+      (saved.countries || ["RU"])[0] === "RU"
+        ? (saved.region ?? region())
+        : "",
+    extra: group === "events" ? "" : saved.extra,
+    audience: saved.audience ?? db.profile.status ?? "",
+    topics: uniqueTopics(saved.manualTopics ? saved.topics || [] : allTags()),
+  };
+  const update = (key, v) =>
+    patch({
+      criteria: {
+        ...db.criteria,
+        [group]: {
+          ...saved,
+          [key]: v,
+          ...(key === "topics" ? { manualTopics: !!v } : {}),
+        },
+      },
+    });
+  const pickedRegions = criteria.region.split(/,\s*/).filter(Boolean);
+  const [base, setBase] = useState("");
+  const [selectedAgency, chooseAgency] = useState("");
+  const [selected, pick] = useState("");
+
+  const stored = db.entries.filter((x) => x.group === group);
+  const entries = stored.filter((x) => {
+    if (view === "star") return x.star;
+    if (view === "all") return true;
+    if (!x.countryCode && group === "funds") return false;
+    if (!x.countryCode) return !x.source;
+    if (!criteria.countries.includes(x.countryCode)) return false;
+    const date = group === "funds" ? x.deadline : x.start || x.deadline;
+    if (
+      date &&
+      (((group !== "funds" && x.end) || date) < criteria.from ||
+        date > criteria.to)
+    )
+      return false;
+    if (group === "events") {
+      if (
+        criteria.q?.trim() &&
+        ![
+          titleSearch(x),
+          x.hostShort,
+          x.host,
+          x.theme,
+          x.place,
+          x.terms,
+          (x as any).evidence,
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(criteria.q.trim().toLowerCase()) &&
+        !(
+          db.results.events?.criteria?.q === criteria.q &&
+          db.results.events?.ids.includes(x.id)
+        )
+      )
+        return false;
+      if (
+        criteria.language &&
+        !x.languages?.toLowerCase().includes(criteria.language)
+      )
+        return false;
+      if (
+        criteria.participation &&
+        !x.attendance
+          ?.toLowerCase()
+          .split(/[^а-яё]+/i)
+          .includes(criteria.participation)
+      )
+        return false;
+      if (
+        criteria.cost &&
+        !/бесплат|без взноса|(?:^|\s)0\s*(?:₽|руб|rub)|free/i.test(x.fees)
+      )
+        return false;
+      const kind = [
+        "",
+        "Конференция",
+        "Симпозиум",
+        "Конгресс",
+        "Семинар",
+        "Практикум",
+        "Научная школа",
+        "Форум",
+        "Мероприятие-спутник",
+      ][formats.events.indexOf(criteria.type)];
+      if (kind && x.kind && !x.kind.toLowerCase().includes(kind.toLowerCase()))
+        return false;
+    }
+    return true;
+  });
+  const agencies = Array.from(new Set(entries.map(agency)));
+  const shown = entries
+    .filter(
+      (x) =>
+        !base ||
+        (base === "IEEE Xplore"
+          ? eventCodes(x).includes(base)
+          : x.indexing?.toLowerCase().includes(base.toLowerCase())),
+    )
+    .filter(
+      (x) =>
+        group !== "funds" ||
+        !agencies.includes(selectedAgency) ||
+        agency(x) === selectedAgency,
+    );
+  shown.sort(
+    (a, b) =>
+      (group === "funds"
+        ? a.deadline
+        : a.start || a.deadline || "9999"
+      )?.localeCompare(
+        (group === "funds" ? b.deadline : b.start || b.deadline) || "9999",
+      ) || 0,
+  );
+  const current = shown.find((x) => x.id === selected) || shown[0];
+  const periodLabel = periods.find(([k]) => k === preset)?.[1];
+  const countryLabel = criteria.countries.map(nation).join(", ");
+  const topicCount = criteria.topics.length;
+  const plural = new Intl.PluralRules("ru").select(topicCount);
+  const topicSummary = topicCount
+    ? topicCount +
+      " " +
+      (plural === "one" ? "тема" : plural === "few" ? "темы" : "тем")
+    : "Все темы";
+  function start() {
+    if (busy) return;
+    if (
+      preset === "custom" &&
+      (!criteria.from || !criteria.to || criteria.from > criteria.to)
+    ) {
+      filters.current?.showPopover();
+      filters.current
+        ?.querySelector<HTMLInputElement>("input[type=date]")
+        ?.focus();
+      return toast("Проверьте даты");
+    }
+    filters.current?.hidePopover();
+    filterButton.current?.closest(".scroll")?.scrollTo({ top: 0 });
+    setView("matching");
+    chooseAgency("");
+    pick("");
+    setBase("");
+
+    run(
+      "search",
+      {
+        group,
+        раздел: sections[group],
+        ...criteria,
+        ...(group === "funds"
+          ? {
+              студенческиеПрограммы:
+                criteria.type === "Студенческие конкурсы" ||
+                ["Студент", "Бакалавр", "Магистрант"].includes(
+                  criteria.audience,
+                )
+                  ? "Искать доступные студентам программы"
+                  : "Исключить программы исключительно для студентов",
+            }
+          : {}),
+        источники:
+          group === "funds"
+            ? "Ищи по разным организаторам. Охвати федеральные, региональные и муниципальные конкурсы, университеты, отраслевые ведомства, фонды, научные общества, технопарки и корпоративные программы. Для студентов проверь дополнительно инженерные, исследовательские, молодёжные и инновационные конкурсы, премии, стипендии, стартапы. Не выдавай студенческие конкурсы участникам других категорий, если они не выбраны явно. Проверяй действующий приём, возраст, форму обучения и регион допуска по положению. Покажи, как связано участие с регионом проживания, учёбы или работы."
+            : "Ищи по официальным сайтам, с учётом срока и профиля участника.",
+      },
+      (r) => {
+        const count = addResults(group, r.items, criteria);
+        setView("matching");
+        toast(
+          "Результатов · " +
+            count +
+            (r.missed?.[0] === "веб-поиск с ИИ"
+              ? group === "funds"
+                ? " · официальные каталоги"
+                : " · открытые календари"
+              : r.missed?.length
+                ? " · Не проверено групп: " + r.missed.length
+                : "") +
+            (r.unavailable?.length
+              ? " · Недоступны " + r.unavailable.join(", ")
+              : ""),
+        );
+      },
+    );
+  }
+  return (
+    <>
+      <section className="searchbox row" aria-label="Поиск">
+        <div className="queryBox row">
+          <Search className="muted" />
+          <input
+            className="query"
+            aria-label="Поисковый запрос"
+            placeholder={
+              group === "funds"
+                ? "Тема проекта или название конкурса"
+                : group === "events"
+                  ? "Тема, название конференции или аннотация"
+                  : "Тема стажировки, метод или лаборатория"
+            }
+            value={saved.q || ""}
+            onChange={(e) => update("q", e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !busy) start();
+            }}
+          />
+          {saved.q && (
+            <button
+              className="plain"
+              aria-label="Очистить запрос"
+              onClick={() => update("q", "")}
+            >
+              <X />
+            </button>
+          )}
+        </div>
+        <button
+          ref={filterButton}
+          className="filtersButton"
+          aria-label="Фильтры"
+          aria-controls={filterId}
+          aria-expanded={expanded}
+          popoverTarget={filterId}
+          title={[
+            countryLabel,
+            periodLabel,
+            criteria.type,
+            criteria.audience,
+            "⇧⌘F",
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        >
+          <SlidersHorizontal />
+          Фильтры
+          <span className="filterSummary">
+            {flag(criteria.countries[0])}
+            {criteria.countries.length > 1
+              ? " +" + (criteria.countries.length - 1)
+              : ""}{" "}
+            · {periodLabel} · {topicSummary}
+          </span>
+          <ChevronDown />
+        </button>
+        <button className="primary" disabled={!!busy} onClick={start}>
+          Найти
+        </button>
+        <div
+          className="searchFilters"
+          popover="auto"
+          ref={filters}
+          id={filterId}
+          aria-label="Фильтры поиска"
+          onToggle={(e) => {
+            setExpanded(e.currentTarget.matches(":popover-open"));
+            e.currentTarget.scrollTop = 0;
+          }}
+        >
+          <div className="grid grid-cols-3 gap-3">
+            <Field
+              label="Формат"
+              options={formats[group]}
+              value={saved.type}
+              on={(v) => update("type", v)}
+            />
+            <Field
+              label="Участник"
+              options={[["", "Любой статус"], ...roles]}
+              value={criteria.audience}
+              on={(v) => update("audience", v)}
+            />
+            <Field
+              label="Период"
+              value={preset}
+              on={(v) => update("period", v)}
+              options={periods}
+            />
+          </div>
+          <div className="row flex-wrap">
+            <Countries
+              values={criteria.countries}
+              on={(v) => update("countries", v)}
+            />
+          </div>
+          {group === "funds" &&
+            criteria.countries.length === 1 &&
+            criteria.countries.includes("RU") && (
+              <div className="geoRow">
+                <b>Регион России</b>
+                <div className="row flex-wrap">
+                  <button
+                    className={
+                      "chip " + (!pickedRegions.length ? "selected" : "")
+                    }
+                    onClick={() => update("region", "")}
+                  >
+                    Все регионы
+                  </button>
+                  {Array.from(
+                    new Set<string>([...pickedRegions, ...regions()]),
+                  ).map((r) => (
+                    <button
+                      key={r}
+                      className={
+                        "chip " + (pickedRegions.includes(r) ? "selected" : "")
+                      }
+                      aria-pressed={pickedRegions.includes(r)}
+                      onClick={() =>
+                        update(
+                          "region",
+                          (pickedRegions.includes(r)
+                            ? pickedRegions.filter((x) => x !== r)
+                            : [...pickedRegions, r]
+                          ).join(", "),
+                        )
+                      }
+                    >
+                      {r}
+                      {pickedRegions.includes(r) && <X />}
+                    </button>
+                  ))}
+                  <select
+                    aria-label="Добавить регион"
+                    value=""
+                    onChange={(e) => {
+                      if (e.target.value)
+                        update(
+                          "region",
+                          [...pickedRegions, e.target.value].join(", "),
+                        );
+                    }}
+                  >
+                    <option value="">+ Регион</option>
+                    {areas
+                      .filter((x) => !pickedRegions.includes(x))
+                      .sort((a, b) => a.localeCompare(b, "ru"))
+                      .map((x) => (
+                        <option key={x}>{x}</option>
+                      ))}
+                  </select>
+                </div>
+              </div>
+            )}
+          {group === "funds" && (
+            <div className="row">
+              <Field
+                label="Уровень программы"
+                options={[
+                  "Все уровни",
+                  "Международные",
+                  "Федеральные",
+                  "Региональные",
+                  "Муниципальные",
+                  "Вузовские",
+                ]}
+                value={criteria.scope}
+                on={(v) => update("scope", v)}
+              />
+              <Field
+                label="Допуск по региону"
+                options={[
+                  "Любое основание",
+                  "Место работы",
+                  "Место учёбы",
+                  "Место проживания",
+                ]}
+                value={saved.basis}
+                on={(v) => update("basis", v)}
+              />
+            </div>
+          )}
+          <div
+            className={preset === "custom" ? "grid grid-cols-3 gap-3" : "row"}
+          >
+            {preset === "custom" && (
+              <>
+                <Field
+                  type="date"
+                  label="С"
+                  value={saved.from}
+                  on={(v) => update("from", v)}
+                />
+                <Field
+                  type="date"
+                  label="По"
+                  value={saved.to}
+                  on={(v) => update("to", v)}
+                />
+              </>
+            )}
+            {group !== "events" && (
+              <Field
+                label={group === "mobility" ? "Пожелания" : "Финансирование"}
+                placeholder={
+                  group === "mobility"
+                    ? "Сроки, стипендия…"
+                    : "Размер поддержки…"
+                }
+                value={saved.extra}
+                on={(v) => update("extra", v)}
+              />
+            )}
+          </div>
+          {group === "events" && (
+            <div className="grid grid-cols-3 gap-3">
+              <Field
+                label="Участие"
+                options={[
+                  ["", "Любое"],
+                  ["очно", "Очное"],
+                  ["онлайн", "Онлайн"],
+                  ["заочно", "Заочное"],
+                ]}
+                value={saved.participation}
+                on={(v) => update("participation", v)}
+              />
+              <Field
+                label="Рабочий язык"
+                options={[
+                  ["", "Любой"],
+                  ["русск", "Русский"],
+                  ["англ", "Английский"],
+                ]}
+                value={saved.language}
+                on={(v) => update("language", v)}
+              />
+              <Field
+                label="Оргвзнос"
+                options={[
+                  ["", "Любой"],
+                  ["Бесплатно", "Без взноса"],
+                ]}
+                value={saved.cost}
+                on={(v) => update("cost", v)}
+              />
+            </div>
+          )}
+          <div>
+            <div className="row">
+              <h4>Темы поиска · {topicCount}</h4>
+              <button
+                className="textlink ml-auto"
+                disabled={!topicCount}
+                onClick={() => update("topics", [])}
+              >
+                Убрать все
+              </button>
+              <button
+                className="textlink"
+                onClick={() => update("topics", undefined)}
+              >
+                Из профиля
+              </button>
+            </div>
+            <Tags
+              compact
+              values={criteria.topics}
+              on={(v) => update("topics", uniqueTopics(v))}
+            />
+          </div>
+        </div>
+      </section>
+      {group !== "events" && !db.settings.engine && (
+        <button className="notice" onClick={() => go("settings")}>
+          Подключите ChatGPT или Qwen для поиска <ChevronRight />
+        </button>
+      )}
+      <div className="row resultHeading">
+        <select
+          aria-label="Показать"
+          className="agencySelect"
+          value={view}
+          onChange={(e) => setView(e.target.value)}
+        >
+          <option value="matching">По фильтрам</option>
+          <option value="all">Весь каталог</option>
+          <option value="star">Избранное</option>
+        </select>
+        <b>{shown.length}</b>
+        {group === "events" && entries.length > 0 && (
+          <select
+            aria-label="Индексация"
+            className="agencySelect"
+            value={base}
+            onChange={(e) => setBase(e.target.value)}
+          >
+            <option value="">Все издания</option>
+            {["РИНЦ", "ВАК", "Scopus", "Web of Science", "IEEE Xplore"].map(
+              (n) => (
+                <option key={n}>{n}</option>
+              ),
+            )}
+          </select>
+        )}
+        {group === "funds" && agencies.length > 1 && (
+          <select
+            className="agencySelect"
+            aria-label="Фонд"
+            value={agencies.includes(selectedAgency) ? selectedAgency : ""}
+            onChange={(e) => chooseAgency(e.target.value)}
+          >
+            <option value="">Все фонды</option>
+            {agencies.map((name) => (
+              <option key={name}>{name}</option>
+            ))}
+          </select>
+        )}
+      </div>
+      {group === "funds" && current ? (
+        <div className="fundSplit">
+          <Rows
+            items={shown}
+            picked={current.id}
+            choose={(uid) => {
+              pick(uid);
+              change(uid, { read: true });
+            }}
+          />
+          <section className="inspector stack" key={current.id}>
+            <h3>{current.title}</h3>
+            <Facts x={current} />
+            <div className="row flex-wrap">
+              <Link url={current.source}>Условия конкурса</Link>
+              <Link url={current.apply}>Форма подачи</Link>
+            </div>
+            <div className="row flex-wrap">
+              <button className="primary" onClick={() => open(current.id)}>
+                <ClipboardList />
+                {current.application ? "Моя заявка" : "Открыть конкурс"}
+              </button>
+              <button
+                disabled={!!busy}
+                onClick={() =>
+                  run(
+                    "grant",
+                    {
+                      конкурс: current.title,
+                      условия: current.requirements || current.terms,
+                      ссылка: current.source,
+                      работы: pubInput(),
+                      темы: allTags(),
+                    },
+                    (r) => change(current.id, { proposal: r }),
+                  )
+                }
+              >
+                <Sparkles />
+                Подобрать тему
+              </button>
+            </div>
+            <Reply data={current.proposal} />
+          </section>
+        </div>
+      ) : (
+        <Rows
+          items={shown}
+          empty={
+            view === "star"
+              ? "В избранном пока пусто"
+              : stored.length
+                ? "По этим условиям совпадений нет"
+                : "Здесь появятся найденные объявления"
+          }
+        />
+      )}
+    </>
+  );
+}
+export function Rows({
+  items,
+  picked,
+  choose,
+  empty = "Здесь пока пусто",
+}: any) {
+  const { open } = useUI();
+  return items.length ? (
+    <div className="list">
+      {items.map((x: Entry) => (
+        <div
+          className={"row entry " + (x.id === picked ? "picked" : "")}
+          key={x.id}
+        >
+          <button
+            className="plain grow min-w-0"
+            onClick={() => (choose ? choose(x.id) : open(x.id))}
+          >
+            <span className={"dot " + (x.read ? "read" : "")} />
+            <span className="grow min-w-0">
+              <b
+                title={
+                  x.group === "events"
+                    ? [...new Set(Object.values(eventNames(x)))]
+                        .filter(Boolean)
+                        .join("\n")
+                    : x.title
+                }
+              >
+                {shortTitle(displayTitle(x))}
+              </b>
+              {x.group === "events" ? (
+                <small className="searchMeta">
+                  <span className="venueShort" title={x.venue || x.place}>
+                    {where(x)}
+                  </span>
+                  {organizer(x) && organizer(x).length < 21 && (
+                    <span title={x.host}>{organizer(x)}</span>
+                  )}
+                  {participation(x.attendance) && (
+                    <span title={x.attendance}>
+                      {participation(x.attendance)}
+                    </span>
+                  )}
+                  {briefCost(x.fees) && (
+                    <span title={x.fees}>{briefCost(x.fees)}</span>
+                  )}
+                </small>
+              ) : (
+                <small>
+                  {[
+                    x.group === "funds"
+                      ? agency(x) === "Другие"
+                        ? x.host
+                        : agency(x)
+                      : x.kind,
+                    where(x),
+                    x.attendance,
+                    x.group === "funds" ? x.fees : x.hostShort || x.host,
+                  ]
+                    .map(concise)
+                    .filter(Boolean)
+                    .join(" · ")}
+                </small>
+              )}
+              {choose && x.deadline && (
+                <small className={x.deadline < day() ? "closed" : ""}>
+                  {x.deadline < day()
+                    ? "Приём закрыт"
+                    : "До " + pretty(x.deadline)}
+                </small>
+              )}
+            </span>
+            {!choose && (
+              <span className="date" title={x.indexing}>
+                <strong>
+                  {x.application?.stage || pretty(x.start) || x.kind}
+                </strong>
+                {x.deadline && (
+                  <small className={x.deadline < day() ? "closed" : ""}>
+                    {x.deadline < day()
+                      ? "Приём закрыт"
+                      : "До " + pretty(x.deadline)}
+                  </small>
+                )}
+                {eventCodes(x) && (
+                  <small
+                    className="indexCodes"
+                    title={[x.indexing, x.xploreStatus, x.ieeeRole]
+                      .filter(Boolean)
+                      .join("\n")}
+                  >
+                    {eventCodes(x)}
+                  </small>
+                )}
+              </span>
+            )}
+          </button>
+          <button
+            className={"plain " + (x.star ? "blue" : "")}
+            title={x.star ? "Убрать из избранного" : "Сохранить"}
+            onClick={() => change(x.id, { star: !x.star })}
+          >
+            <Bookmark fill={x.star ? "currentColor" : "none"} />
+          </button>
+        </div>
+      ))}
+    </div>
+  ) : (
+    <Empty icon={Search} title={empty} />
+  );
+}
+export function Manual({ close }: any) {
+  const [x, set] = useState<any>({ group: "events" });
+  const { open } = useUI();
+  return (
+    <Modal title="Добавить вручную" close={close}>
+      <Field
+        label="Раздел"
+        options={Object.entries(sections)}
+        value={x.group}
+        on={(group) => set({ ...x, group })}
+      />
+      {Object.entries({
+        title: "Название",
+        place: "Город и площадка",
+        host: "Организатор",
+        source: "Ссылка на объявление",
+        email: "Адрес для подачи",
+      }).map(([k, l]) => (
+        <Field
+          key={k}
+          label={l}
+          value={x[k]}
+          on={(v) => set({ ...x, [k]: v })}
+        />
+      ))}
+      <div className="grid grid-cols-3 gap-2">
+        {Object.entries({
+          start: "Начало",
+          end: "Окончание",
+          deadline: "Приём до",
+        }).map(([k, l]) => (
+          <Field
+            key={k}
+            label={l}
+            type="date"
+            value={x[k]}
+            on={(v) => set({ ...x, [k]: v })}
+          />
+        ))}
+      </div>
+      <button
+        className="primary"
+        disabled={
+          !x.title?.trim() ||
+          !!(x.source && !/^https?:\/\/\S+$/i.test(x.source)) ||
+          !!(x.end && x.start && x.end < x.start)
+        }
+        onClick={() => {
+          const uid = id();
+          patch({
+            entries: [
+              { place: "", kind: "Вручную", ...x, id: uid, read: true },
+              ...db.entries,
+            ],
+          });
+          close();
+          open(uid);
+        }}
+      >
+        Добавить
+      </button>
+    </Modal>
+  );
+}
+export function Detail({ item: x, close }: { item: Entry; close: () => void }) {
+  const { run, busy, toast } = useUI();
+  React.useEffect(() => {
+    if (x.group !== "events" || !x.source?.startsWith("https:")) return;
+    const source = x.source;
+    api
+      .eventFacts({ source, references: x.references || [] })
+      .then((f) => {
+        const item = db.entries.find((y) => y.id === x.id);
+        if (!item || item.source !== source) return;
+        const update: any = {};
+        for (const k of ["fees", "languages", "attendance", "indexing"])
+          if (
+            f[k] &&
+            (!item[k] ||
+              (k === "fees" && f[k].includes("·") && !item[k].includes("·")))
+          )
+            update[k] = f[k];
+        if (f.dates?.length)
+          update.dates = [
+            ...new Map(
+              [...(item.dates || []), ...f.dates].map((d) => [
+                d.label + d.date,
+                d,
+              ]),
+            ).values(),
+          ];
+        if (f.references?.length)
+          update.references = [
+            ...new Map(
+              [...(item.references || []), ...f.references].map((r) => [
+                r.url,
+                r,
+              ]),
+            ).values(),
+          ];
+        if (Object.keys(update).length) change(x.id, update);
+      })
+      .catch(() => {});
+  }, [x.id, x.source]);
+  const a = x.application,
+    t = x.trip,
+    fund = x.group === "funds";
+  const [tab, select] = useState(a && !t ? "Заявка" : "Условия");
+  const [participate, join] = useState(false);
+  const [p, set] = useState<any>({
+    role: "Докладчик",
+    format: "Очное",
+    org: db.orgs.find((o) => o.id === db.primary)?.name || "",
+    calendar: true,
+    trip: false,
+  });
+  const setA = (k, v) => change(x.id, { application: { ...a, [k]: v } });
+
+  const dated = !!(
+    x.deadline ||
+    x.start ||
+    x.abstractDue ||
+    x.paperDue ||
+    x.end
+  );
+  const proposal = () =>
+    run(
+      "grant",
+      {
+        конкурс: x.title,
+        условия: x.terms,
+        ссылка: x.source,
+        работы: pubInput(),
+        темы: allTags(),
+      },
+      (r) => change(x.id, { proposal: r }),
+    );
+  function scheduleTrip() {
+    change(x.id, {
+      trip: {
+        from: db.profile.city || "",
+        to: x.city || x.place,
+        depart: x.start,
+        back: x.end || x.start,
+        expenses: {},
+      },
+    });
+    select("Поездка");
+  }
+  return (
+    <Modal
+      title={x.group === "events" ? shortTitle(displayTitle(x)) : x.title}
+      close={close}
+      wide
+    >
+      {(a || t) && (
+        <div className="segments">
+          {["Условия", ...(a ? ["Заявка"] : []), ...(t ? ["Поездка"] : [])].map(
+            (v) => (
+              <button
+                key={v}
+                className={tab === v ? "on" : ""}
+                onClick={() => select(v)}
+              >
+                {v}
+              </button>
+            ),
+          )}
+        </div>
+      )}
+      {tab === "Условия" && (
+        <>
+          <Facts x={x} />
+          <div className="row flex-wrap">
+            <Link url={x.source}>Первоисточник</Link>
+            {x.place && (
+              <Link
+                url={"https://maps.apple.com/?q=" + encodeURIComponent(x.place)}
+              >
+                На карте
+              </Link>
+            )}
+            <Link url={x.apply}>Форма подачи</Link>
+            <button
+              className="plain ml-auto"
+              onClick={() => change(x.id, { star: !x.star })}
+            >
+              <Bookmark />
+              {x.star ? "Из избранного" : "В избранное"}
+            </button>
+          </div>
+          <div className="row flex-wrap">
+            <button
+              className="primary"
+              onClick={() => (a ? select("Заявка") : join(true))}
+            >
+              {a
+                ? "Моя заявка"
+                : fund
+                  ? "Подготовить заявку"
+                  : "Принять участие"}
+              <ArrowRight />
+            </button>
+            {dated && (
+              <button onClick={() => change(x.id, { calendar: !x.calendar })}>
+                <CalendarPlus />
+                {x.calendar ? "Убрать из календаря" : "В календарь"}
+              </button>
+            )}
+            {fund ? (
+              <button disabled={busy} onClick={proposal}>
+                <Sparkles />
+                Подобрать тему
+              </button>
+            ) : (
+              !t && (
+                <button onClick={scheduleTrip}>
+                  <Plane />
+                  Спланировать поездку
+                </button>
+              )
+            )}
+            <button
+              title="Удалить запись"
+              className="plain ml-auto"
+              onClick={() => {
+                if (confirm("Удалить запись вместе с заявкой и поездкой?")) {
+                  patch({ entries: db.entries.filter((e) => e.id !== x.id) });
+                  close();
+                }
+              }}
+            >
+              <Trash2 />
+            </button>
+          </div>
+
+          <Reply data={x.proposal} />
+          {participate && (
+            <div className="inset stack">
+              {!fund && (
+                <div className="grid grid-cols-2 gap-2">
+                  <Field
+                    label="Категория"
+                    options={["Докладчик", "Слушатель", "Участник"]}
+                    value={p.role}
+                    on={(role) => set({ ...p, role })}
+                  />
+                  <Field
+                    label="Участие"
+                    options={["Очное", "Дистанционное"]}
+                    value={p.format}
+                    on={(format) => set({ ...p, format })}
+                  />
+                </div>
+              )}
+              <Field
+                label="Организация"
+                list="orgs"
+                value={p.org}
+                on={(org) => set({ ...p, org })}
+              />
+              <datalist id="orgs">
+                {db.orgs.map((o) => (
+                  <option key={o.id}>{o.name}</option>
+                ))}
+              </datalist>
+              {dated && (
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={p.calendar}
+                    onChange={() => set({ ...p, calendar: !p.calendar })}
+                  />
+                  Добавить сроки в календарь
+                </label>
+              )}
+              {!fund && !t && p.format === "Очное" && (
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={p.trip}
+                    onChange={() => set({ ...p, trip: !p.trip })}
+                  />
+                  Создать план поездки
+                </label>
+              )}
+              <button
+                className="primary"
+                onClick={() => {
+                  change(x.id, {
+                    application: {
+                      org: p.org,
+                      stage: stages[0],
+                      author: db.profile.name || "",
+                      role: fund ? "Заявитель" : p.role + " · " + p.format,
+                    },
+                    calendar: x.calendar || (dated && p.calendar),
+                  });
+                  join(false);
+                  if (p.trip && p.format === "Очное") scheduleTrip();
+                  else select("Заявка");
+                }}
+              >
+                Создать черновик
+              </button>
+            </div>
+          )}
+        </>
+      )}
+      {tab === "Заявка" && a && (
+        <>
+          <div className="grid grid-cols-2 gap-3">
+            <Field
+              label={a.role}
+              value={a.author}
+              on={(v) => setA("author", v)}
+            />
+            <Field
+              label="Организация"
+              value={a.org}
+              on={(v) => setA("org", v)}
+            />
+          </div>
+          <Field
+            label={fund ? "Тема проекта" : "Название выступления"}
+            value={a.subject}
+            on={(v) => setA("subject", v)}
+          />
+          <Field
+            area
+            rows={6}
+            label={fund ? "Концепция" : "Аннотация"}
+            value={a.body}
+            on={(v) => setA("body", v)}
+          />
+          <Field
+            label="Статус · меняется вручную"
+            options={stages}
+            value={a.stage}
+            on={(v) => setA("stage", v)}
+          />
+          <div className="row">
+            <Link url={x.apply || x.source}>К организатору</Link>
+            {x.email && (
+              <button
+                onClick={() =>
+                  api.mail({
+                    email: x.email,
+                    subject: a.subject || x.title,
+                    body: [a.author, a.org, a.role, a.body].join("\n"),
+                  })
+                }
+              >
+                Подготовить письмо
+              </button>
+            )}
+            <button
+              onClick={() =>
+                api.export({
+                  text: [
+                    x.title,
+                    a.author,
+                    a.org,
+                    a.role,
+                    a.subject,
+                    a.body,
+                  ].join("\n"),
+                  ext: "txt",
+                })
+              }
+            >
+              Сохранить текст…
+            </button>
+          </div>
+        </>
+      )}
+      {tab === "Поездка" && t && <TripEditor x={x} />}
+    </Modal>
+  );
+}
+
+const legName = { out: "Туда", back: "Обратно", hotel: "Проживание" };
+function vehicle(o) {
+  const Icon =
+    o.category === "Поезд"
+      ? TrainFront
+      : o.category === "Отель"
+        ? Hotel
+        : Plane;
+  return <Icon className="travelIcon" aria-label={o.category} />;
+}
+function cost(n) {
+  return n.toLocaleString("ru-RU", { maximumFractionDigits: 2 }) + " ₽";
+}
+function Price({ o }) {
+  const hint = [o.quote || o.provider, o.priceDate && pretty(o.priceDate)]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <span className={"fare" + (o.estimate ? " estimate" : "")} title={hint}>
+      {o.stale
+        ? "Перепроверить"
+        : o.amount
+          ? (o.estimate ? "≈ " : "от ") + cost(o.amount)
+          : "Цена неизвестна"}
+    </span>
+  );
+}
+function Ticket({ o }) {
+  return (
+    <Link url={o.booking || o.url}>
+      {o.leg === "hotel"
+        ? "Номер"
+        : o.booking
+          ? o.category === "Поезд"
+            ? o.estimate
+              ? "Проверить"
+              : "Места"
+            : "Рейс"
+          : o.amount && !o.estimate
+            ? "Тариф"
+            : "Расписание"}
+    </Link>
+  );
+}
+function coachLabel(o, c) {
+  const option = withCoach(o, [], c);
+  if (option.amount)
+    return c + " · " + (option.estimate ? "≈ " : "от ") + cost(option.amount);
+  const rail = option.parts.find((p) => p.category === "Поезд");
+  return c + " · поезд " + (rail.estimate ? "≈ " : "от ") + cost(rail.amount);
+}
+function TripEditor({ x }: { x: Entry }) {
+  const { busy, run, toast } = useUI(),
+    t = x.trip;
+  const setT = (k, v) => change(x.id, { trip: { ...t, [k]: v } });
+  const fields = params(t),
+    key = JSON.stringify(fields);
+  const plan = t.plan?.version === 2 && t.plan.key === key ? t.plan : null;
+  const filterId = React.useId(),
+    filters = React.useRef<HTMLDivElement>(null),
+    toggle = React.useRef<HTMLButtonElement>(null);
+  const [unfold, setUnfold] = useState("");
+  const classes: string[] = fields.train ? t.classes || [] : [];
+  const options = (plan?.options || [])
+    .map((o) => withCoach(o, classes, plan.coaches?.[o.id]))
+    .filter(Boolean);
+  const selected = (o) =>
+    plan?.selected?.[o.leg] === o.id &&
+    (!plan.coaches?.[o.id] || plan.coaches[o.id] === o.coach);
+  const hiddenSelection = Object.keys(plan?.selected || {}).some(
+    (k) => !options.some((o) => o.leg === k && selected(o)),
+  );
+  function position() {
+    const a = toggle.current?.getBoundingClientRect(),
+      f = filters.current;
+    if (!a || !f) return;
+    const top = Math.max(8, Math.min(a.bottom + 6, window.innerHeight - 310));
+    f.style.left =
+      Math.max(8, Math.min(a.left, window.innerWidth - 636)) + "px";
+    f.style.top = top + "px";
+    f.style.maxHeight = window.innerHeight - top - 10 + "px";
+  }
+  React.useEffect(() => {
+    window.addEventListener("resize", position);
+    return () => window.removeEventListener("resize", position);
+  }, []);
+  const legs = [
+    ...(fields.train || fields.plane ? ["out", "back"] : []),
+    ...(fields.hotel && t.back > t.depart ? ["hotel"] : []),
+  ];
+  const [active, pick] = useState("out"),
+    [review, setReview] = useState(false);
+  const leg = legs.includes(active) ? active : legs[0];
+  const chosen = legs
+    .map((l) => options.find((o) => o.leg === l && selected(o)))
+    .filter(Boolean);
+  const costed = chosen.filter((o) => o.amount && !o.stale);
+  const estimate = costed.some((o) => o.estimate);
+
+  const outbound = chosen.find((o) => o.leg === "out"),
+    inbound = chosen.find((o) => o.leg === "back");
+  const conflict =
+    Date.parse(outbound?.arrival) >= Date.parse(inbound?.departure);
+  const automaticHub =
+    /ростов-на-дону/i.test(t.from + " " + t.to) &&
+    !/краснодар/i.test(t.from + " " + t.to);
+  const transfer = fields.train && fields.plane && !fields.direct;
+  const via = t.via || (automaticHub ? "Краснодар" : "");
+  const check = nextCheck(t);
+  const invalid =
+    !!busy ||
+    !t.from?.trim() ||
+    !t.to?.trim() ||
+    !t.depart ||
+    !t.back ||
+    t.back < t.depart ||
+    !legs.length;
+  function search(assistant = false) {
+    if (invalid) return;
+    run(
+      "trip",
+      {
+        ...fields,
+        assistant,
+        ...(assistant && classes.length ? { classes } : {}),
+      },
+      (r) => {
+        const latest = db.entries.find((y) => y.id === x.id)?.trip;
+        if (!latest || JSON.stringify(params(latest)) !== key) return;
+        const old = latest.plan?.key === key ? latest.plan : null;
+        const rows = r.options || [];
+        if (!rows.length && old?.options.length && !assistant)
+          return toast("Новых вариантов нет. Сохранили предыдущий подбор");
+        const next = updatePlan(old, key, rows, assistant);
+        change(x.id, { trip: { ...latest, plan: next } });
+        if (assistant)
+          toast(
+            rows.length
+              ? "Предложений с ценой · " + rows.length
+              : "Дополнительных тарифов на эти даты нет",
+          );
+        if (rows.length && !old) pick(rows[0].leg);
+      },
+    );
+  }
+  React.useEffect(() => {
+    function keys(e) {
+      if (!(e.metaKey || e.ctrlKey) || e.repeat) return;
+      const modal = document.querySelector("dialog[open]");
+      if (modal && !modal.contains(filters.current)) return;
+      if (e.shiftKey && e.code === "KeyF") {
+        e.preventDefault();
+        toggle.current?.click();
+        return;
+      }
+      if (e.code !== "Enter") return;
+      filters.current?.hidePopover();
+      e.preventDefault();
+      if (e.shiftKey && chosen.length) setReview((v) => !v);
+      else if (!e.shiftKey) search();
+    }
+    window.addEventListener("keydown", keys);
+    return () => window.removeEventListener("keydown", keys);
+  });
+  function select(o, coach = o.coach) {
+    setT("plan", {
+      ...plan,
+      coaches: { ...plan.coaches, [o.id]: coach },
+      selected: { ...plan.selected, [leg]: o.id },
+    });
+  }
+  const sum = costed.reduce((n, o) => n + o.amount, 0);
+  const airFirst =
+    t.airFirst ??
+    (!/ростов-на-дону/i.test(t.from) && /ростов-на-дону/i.test(t.to));
+  const aiName =
+    db.settings.engine === "qwen"
+      ? "Qwen"
+      : db.settings.engine === "codex"
+        ? "ChatGPT"
+        : "ИИ";
+  return (
+    <>
+      <div
+        popover="auto"
+        id={filterId}
+        className="searchFilters tripFilters"
+        ref={filters}
+        onBeforeToggle={position}
+      >
+        <div className="tripFields">
+          {Object.entries({
+            from: "Откуда",
+            to: "Куда",
+            depart: "Выезд",
+            back: "Возвращение",
+          }).map(([k, l]) => (
+            <Field
+              key={k}
+              label={l}
+              type={["depart", "back"].includes(k) ? "date" : "text"}
+              value={t[k]}
+              on={(v) => setT(k, v)}
+            />
+          ))}
+        </div>
+        <div className="row flex-wrap tripChecks">
+          {Object.entries({
+            plane: "Самолёт",
+            train: "Поезд",
+            hotel: "Отель",
+            bag: "С багажом",
+            direct: "Без пересадок",
+          }).map(([k, l]) => (
+            <label key={k} className="check">
+              <input
+                type="checkbox"
+                checked={fields[k]}
+                disabled={
+                  (k === "bag" && !fields.plane) ||
+                  (k === "direct" && !fields.plane && !fields.train)
+                }
+                onChange={(e) => setT(k, e.target.checked)}
+              />
+              {l}
+            </label>
+          ))}
+          {transfer && (
+            <div className="via">
+              <ArrowRightLeft />
+              <select
+                aria-label="Город пересадки"
+                value={t.via || ""}
+                onChange={(e) => setT("via", e.target.value)}
+              >
+                <option value="">
+                  {automaticHub ? "Через Краснодар" : "Город пересадки"}
+                </option>
+                {[
+                  "Краснодар",
+                  "Сочи",
+                  "Москва",
+                  "Казань",
+                  "Санкт-Петербург",
+                  "Екатеринбург",
+                  "Самара",
+                  "Новосибирск",
+                  "Уфа",
+                  "Волгоград",
+                ]
+                  .filter(
+                    (v) =>
+                      ![t.to, t.from].some((c) =>
+                        c?.toLowerCase().includes(v.toLowerCase()),
+                      ) && !(v === "Краснодар" && automaticHub),
+                  )
+                  .map((v) => (
+                    <option key={v}>{v}</option>
+                  ))}
+              </select>
+              {via && (
+                <button
+                  className="plain"
+                  title="Поменять порядок транспорта на пути туда"
+                  onClick={() => setT("airFirst", !airFirst)}
+                >
+                  {airFirst ? (
+                    <>
+                      <Plane />→<TrainFront />
+                    </>
+                  ) : (
+                    <>
+                      <TrainFront />→<Plane />
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+        {fields.train && (
+          <div
+            className="row flex-wrap cabinFilter"
+            role="group"
+            aria-label="Тип вагона"
+          >
+            <TrainFront />
+            <span>Вагон</span>
+            {["Все", ...cabins].map((c, i) => (
+              <button
+                key={c}
+                aria-pressed={i === 0 ? !classes.length : classes.includes(c)}
+                onClick={() =>
+                  setT(
+                    "classes",
+                    i === 0
+                      ? []
+                      : classes.includes(c)
+                        ? classes.filter((v) => v !== c)
+                        : [...classes, c],
+                  )
+                }
+              >
+                {c}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="row">
+          <button
+            className="primary ml-auto"
+            popoverTarget={filterId}
+            popoverTargetAction="hide"
+          >
+            Готово
+          </button>
+        </div>
+      </div>
+      <div className="row flex-wrap tripActions">
+        <button
+          popoverTarget={filterId}
+          ref={toggle}
+          aria-label="Фильтры поездки"
+          title="Фильтры поездки (⌘⇧F)"
+        >
+          <SlidersHorizontal />
+          {!t.from?.trim() || !t.to?.trim() ? "Указать маршрут" : "Фильтры"}
+          {classes.length ? " · " + classes.length : ""}
+        </button>
+        <small className="grow">
+          {[t.depart && pretty(t.depart), t.back && pretty(t.back)]
+            .filter(Boolean)
+            .join(" – ")}
+          {classes.length ? " · " + classes.join(", ") : ""}
+        </small>
+        <button
+          className="primary"
+          disabled={invalid}
+          onClick={() => search()}
+          title="Проверить расписание и цены (⌘↩)"
+        >
+          {plan ? <RefreshCw /> : <Search />}
+          {plan ? "Обновить цены и маршрут" : "Подобрать маршрут и отели"}
+        </button>
+        <button
+          disabled={invalid}
+          onClick={() => search(true)}
+          title="Дополнительный поиск в интернете на даты поездки. Нужны цена в рублях и ссылка на предложение."
+        >
+          <Sparkles />
+          Ещё цены через {aiName}
+        </button>
+        {plan?.ai && (
+          <small
+            role="status"
+            title={new Date(plan.ai.checked).toLocaleString("ru-RU")}
+          >
+            {plan.ai.count
+              ? "С ценой · " + plan.ai.count
+              : "Других цен не найдено"}
+          </small>
+        )}
+      </div>
+      {plan && (
+        <div className="tripOffers">
+          <div className="row flex-wrap">
+            <div className="segments">
+              {legs.map((l) => (
+                <button
+                  className={leg === l ? "on" : ""}
+                  key={l}
+                  onClick={() => pick(l)}
+                >
+                  {legName[l]} · {options.filter((o) => o.leg === l).length}
+                </button>
+              ))}
+            </div>
+            <small className="ml-auto">
+              Проверено{" "}
+              {new Date(plan.checked).toLocaleString("ru-RU", {
+                day: "numeric",
+                month: "short",
+                hour: "2-digit",
+                minute: "2-digit",
+              })}
+            </small>
+          </div>
+          {hiddenSelection && (
+            <small role="status">
+              Выбранный вагон недоступен или скрыт фильтром. Проверьте выбор.
+            </small>
+          )}
+          {chosen.length > 0 && (
+            <section className="tripReview">
+              <div className="row flex-wrap">
+                <div className="tripTotal grow">
+                  {costed.length
+                    ? (costed.length === legs.length
+                        ? "Итого"
+                        : "С ценой " + costed.length + " из " + legs.length) +
+                      " · " +
+                      (estimate ? "≈ " : "от ") +
+                      cost(sum)
+                    : "Выбрано " + chosen.length + " из " + legs.length}
+                  <small>
+                    {chosen
+                      .map(
+                        (o) =>
+                          legName[o.leg] +
+                          " · " +
+                          (o.via ? "через " + o.via : o.title) +
+                          (o.coach ? " · " + o.coach : ""),
+                      )
+                      .join("   /   ")}
+                  </small>
+                </div>
+                <button
+                  title="Открыть список для оформления (⌘⇧↩)"
+                  aria-expanded={review}
+                  onClick={() => setReview(!review)}
+                >
+                  <TicketCheck />
+                  {review ? "Свернуть" : "К оформлению"}
+                </button>
+              </div>
+              {conflict && (
+                <p role="alert" className="tripClash">
+                  Обратный рейс отправляется до прибытия. Измените время или
+                  дату.
+                </p>
+              )}
+              {review && !conflict && (
+                <div className="bookingSteps">
+                  {legs.map((l) => {
+                    const item = chosen.find((o) => o.leg === l);
+                    if (!item)
+                      return (
+                        <button
+                          key={l}
+                          className="textlink"
+                          onClick={() => {
+                            pick(l);
+                            setReview(false);
+                          }}
+                        >
+                          Выбрать · {legName[l]}
+                        </button>
+                      );
+                    return (
+                      <div key={l}>
+                        <h4>
+                          {legName[l]} ·{" "}
+                          {pretty(
+                            item.date || (l === "back" ? t.back : t.depart),
+                          )}
+                          {l === "hotel" && " – " + pretty(t.back)}
+                        </h4>
+                        {(item.parts || [item]).map((p, i) => {
+                          const k = JSON.stringify([
+                            item.id,
+                            i,
+                            ...(p.coach ? [p.coach] : []),
+                          ]);
+                          return (
+                            <div className="bookingRow" key={k}>
+                              {vehicle(p)}
+                              <div className="grow">
+                                <strong>
+                                  {p.title} {p.times}
+                                </strong>
+                                <small>
+                                  {[p.coach, p.detail]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                                </small>
+                                {p.priceUrl && p.estimate && (
+                                  <small>
+                                    <Link url={p.priceUrl}>
+                                      {p.category === "Поезд"
+                                        ? "UFS.Travel"
+                                        : "Авиасейлс"}
+                                    </Link>{" "}
+                                    · ориентир на {pretty(p.priceDate)}
+                                  </small>
+                                )}
+                              </div>
+                              <Price o={{ ...p, stale: item.stale }} />
+                              <Ticket o={p} />
+                              <label className="check">
+                                <input
+                                  type="checkbox"
+                                  checked={!!plan.done?.[k]}
+                                  onChange={(e) =>
+                                    setT("plan", {
+                                      ...plan,
+                                      done: {
+                                        ...plan.done,
+                                        [k]: e.target.checked,
+                                      },
+                                    })
+                                  }
+                                />
+                                {l === "hotel" ? "Забронировано" : "Куплено"}
+                              </label>
+                            </div>
+                          );
+                        })}
+                        {item.parts && (
+                          <small>
+                            {item.via} · {item.wait} на переезд. Трансфер в
+                            сумму не входит.
+                          </small>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {chosen.some(
+                    (o) =>
+                      o.leg === "out" && o.arrival?.slice(0, 10) > t.depart,
+                  ) &&
+                    fields.hotel && (
+                      <p>Прибытие после даты заезда. Проверьте ночи в отеле.</p>
+                    )}
+                  <div className="row flex-wrap">
+                    <small className="grow">
+                      Оформите каждый заказ у поставщика и отметьте его здесь.
+                    </small>
+                    <button
+                      disabled={!costed.length}
+                      onClick={() => {
+                        const expenses = { ...t.expenses };
+                        const transport = costed.filter(
+                            (o) => o.leg !== "hotel",
+                          ),
+                          hotel = costed.find((o) => o.leg === "hotel");
+                        if (transport.length)
+                          expenses["Проезд"] = String(
+                            transport.reduce((a, b) => a + b.amount, 0),
+                          );
+                        if (hotel)
+                          expenses["Проживание"] = String(hotel.amount);
+                        setT("expenses", expenses);
+                        toast("Смета обновлена");
+                      }}
+                    >
+                      Перенести цены в смету
+                    </button>
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+          <div className="checkPrices row flex-wrap">
+            <label
+              className="check"
+              title="Проверка за 60, 30, 14, 7 и 2 дня до выезда, когда SciAtlas открыт. Без ИИ."
+            >
+              <input
+                type="checkbox"
+                checked={!!t.watch}
+                onChange={(e) => setT("watch", e.target.checked)}
+              />
+              Следить за ценами
+            </label>
+            {check && (
+              <small>
+                {check <= day()
+                  ? "Проверка при работе приложения"
+                  : "Обновление " + pretty(check)}
+              </small>
+            )}
+            {options.some((o) => o.leg === leg && o.estimate) && (
+              <small className="ml-auto">≈ Ориентир по направлению</small>
+            )}
+          </div>
+          {fields.bag &&
+            options.some(
+              (o) =>
+                o.leg === leg &&
+                !o.assistant &&
+                (o.category === "Самолёт" || o.parts),
+            ) && (
+              <small>
+                В расписании нет данных о багаже. Уточните тариф у перевозчика.
+              </small>
+            )}
+          {!options.some((o) => o.leg === leg) && (
+            <p className="muted">
+              {classes.length && leg !== "hotel"
+                ? "Нет тарифов для выбранных вагонов. Измените фильтры или обновите цены."
+                : "На эти даты нет доступных данных."}
+            </p>
+          )}
+          {["Пересадка", "Самолёт", "Поезд", "Отель"].map((category) => {
+            const rows = options.filter(
+              (o) => o.leg === leg && o.category === category,
+            );
+            if (!rows.length) return null;
+            const limit = category === "Пересадка" ? 4 : 6;
+            const full = unfold === leg + category;
+            return (
+              <section key={category}>
+                <h4>
+                  {category === "Пересадка"
+                    ? "Через " + rows[0].via + " · отдельные билеты"
+                    : category}{" "}
+                  ·{" "}
+                  {leg === "hotel"
+                    ? pretty(t.depart) + " – " + pretty(t.back)
+                    : pretty(leg === "out" ? t.depart : t.back)}
+                </h4>
+                {rows
+                  .filter((o, i) => full || i < limit || selected(o))
+                  .map((o) => (
+                    <div key={o.id} className="offerLine">
+                      <label>
+                        <input
+                          type="radio"
+                          name={filterId + leg}
+                          checked={selected(o)}
+                          onChange={() => select(o)}
+                        />
+                        {o.image && <HotelPhoto src={o.image} />}
+                        {o.parts ? (
+                          <span className="connection grow min-w-0">
+                            {o.parts.map((p) => (
+                              <span key={p.category}>
+                                {vehicle(p)}
+                                <strong>{p.times}</strong>
+                                <small>
+                                  {p.number} · {p.detail}
+                                </small>
+                              </span>
+                            ))}
+                            <small>
+                              {o.wait} на переезд · трансфер отдельно
+                            </small>
+                          </span>
+                        ) : (
+                          <>
+                            {vehicle(o)}
+                            <span className="grow min-w-0">
+                              <strong>{o.times || o.title}</strong>
+                              <small>
+                                {[
+                                  o.times && o.title,
+                                  o.detail,
+                                  o.assistant && "ИИ",
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </small>
+                            </span>
+                          </>
+                        )}
+                        <span className="offerCost">
+                          <Price o={o} />
+                          <small>{o.duration}</small>
+                        </span>
+                      </label>
+                      {o.coach && (
+                        <select
+                          className="coachSelect"
+                          aria-label={"Вагон · " + o.title}
+                          value={o.coach}
+                          onChange={(e) => select(o, e.target.value)}
+                          title={o.choices
+                            .map((c) => coachLabel(o, c))
+                            .join("\n")}
+                        >
+                          {o.choices.map((c) => (
+                            <option key={c} value={c}>
+                              {c === o.coach ? c : coachLabel(o, c)}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      {o.parts ? (
+                        <span className="partLinks">
+                          {o.parts.map((p) => (
+                            <Ticket key={p.category} o={p} />
+                          ))}
+                        </span>
+                      ) : (
+                        <Ticket o={o} />
+                      )}
+                    </div>
+                  ))}
+                {rows.length > limit && (
+                  <button
+                    className="textlink"
+                    onClick={() => setUnfold(full ? "" : leg + category)}
+                  >
+                    {full ? "Свернуть список" : "Показать все · " + rows.length}
+                  </button>
+                )}
+              </section>
+            );
+          })}
+        </div>
+      )}
+      <details className="requirements">
+        <summary>Расходы и экспорт</summary>
+        <h3>
+          Моя смета ·{" "}
+          {Object.values(t.expenses)
+            .reduce<number>((s, x) => s + Number(x), 0)
+            .toLocaleString("ru-RU")}{" "}
+          ₽
+        </h3>
+        <div className="grid grid-cols-3 gap-3">
+          {[
+            "Проезд",
+            "Проживание",
+            "Взнос",
+            "Трансфер",
+            "Суточные",
+            "Другое",
+          ].map((k) => (
+            <Field
+              key={k}
+              label={k}
+              type="number"
+              min="0"
+              value={t.expenses[k]}
+              on={(v) => setT("expenses", { ...t.expenses, [k]: v })}
+            />
+          ))}
+        </div>
+        <button
+          onClick={() =>
+            api.export({
+              ext: "csv",
+              text:
+                "\uFEFFСтатья;Сумма в рублях\n" +
+                Object.entries(t.expenses)
+                  .map(([k, v]) => k + ";" + Number(v))
+                  .join("\n"),
+            })
+          }
+        >
+          Сохранить смету…
+        </button>
+      </details>
+    </>
+  );
+}
+
+function HotelPhoto({ src }) {
+  const [img, set] = useState("");
+  React.useEffect(() => {
+    let on = true;
+    api
+      .photo(src)
+      .then((s) => {
+        if (on) set(s);
+      })
+      .catch(() => {});
+    return () => {
+      on = false;
+    };
+  }, [src]);
+  return img ? <img alt="" src={img} /> : null;
+}
+export function Trips() {
+  const { open } = useUI();
+  const trips = db.entries.filter((x) => x.trip);
+  const [selected, pick] = useState("");
+  const x = trips.find((v) => v.id === selected) || trips[0];
+  if (!x) return <Empty icon={Plane} title="Нет запланированных поездок" />;
+  return (
+    <div className="stack">
+      {trips.length > 1 && (
+        <Field
+          label="Поездка"
+          options={trips.map((y) => [
+            y.id,
+            [y.trip.to, pretty(y.trip.depart), displayTitle(y)]
+              .filter(Boolean)
+              .join(" · "),
+          ])}
+          value={x.id}
+          on={pick}
+        />
+      )}
+      <div className="row">
+        <Route />
+        <h2>
+          {[x.trip.from, x.trip.to].filter(Boolean).join(" → ") || "Поездка"}
+        </h2>
+        <button className="plain ml-auto" onClick={() => open(x.id)}>
+          О мероприятии <ChevronRight />
+        </button>
+      </div>
+      <div className="muted">{displayTitle(x)}</div>
+      <TripEditor x={x} key={x.id} />
+    </div>
+  );
+}

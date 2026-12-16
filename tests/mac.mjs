@@ -1,0 +1,561 @@
+import { _electron as electron } from "playwright-core";
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import assert from "node:assert/strict";
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sci-test-"));
+const errors = [];
+async function launch() {
+  const app = await electron.launch({
+    executablePath: process.env.SCI_BINARY || undefined,
+    args: process.env.SCI_BINARY ? ["--user-data-dir=" + dir] : ["."],
+    env: { ...process.env, SCI_TEST_DIR: dir },
+    timeout: 15000,
+  });
+  const p = await app.firstWindow();
+  const actual = await app.evaluate(({ app }) => app.getPath("userData"));
+  if (fs.realpathSync(actual) !== fs.realpathSync(dir)) {
+    await app.close();
+    throw Error("Incorrect test directory");
+  }
+  p.setDefaultTimeout(4600);
+  p.on("pageerror", (err) => errors.push(err.message));
+  p.on("console", (m) => {
+    if (m.type() === "error") console.log(m.text().slice(0, 250));
+  });
+  return { app, p };
+}
+let { app, p } = await launch();
+const btn = (name) =>
+  p.getByRole("button", { name, exact: true }).first().click();
+const snap = async (name) => {
+  await p.waitForTimeout(330);
+  await p.screenshot({ path: name + ".png" });
+};
+const field = (name, v) => p.getByLabel(name, { exact: true }).first().fill(v);
+try {
+  await p.getByText("Добро пожаловать в SciAtlas").waitFor();
+  await snap("welcome");
+  assert.equal(await p.evaluate(() => window.atlas.load()), null);
+  await btn("Начать");
+  await p.getByText("ChatGPT", { exact: true }).click();
+  await btn("Продолжить");
+  await field("Фамилия, имя, отчество", "Тест Пётр Иванович");
+
+  await p.getByPlaceholder("Организация").fill("Ростов");
+  await p.getByRole("option", { name: /путей сообщения/ }).waitFor();
+  await snap("universities");
+  await p.getByPlaceholder("Организация").fill("РИНХ");
+  await p
+    .getByRole("option", { name: /экономический университет/ })
+    .first()
+    .click();
+  await field("Регион проживания", "Регион 1");
+  await p.getByPlaceholder("Организация").fill("Институт");
+  await p.getByPlaceholder("Регион", { exact: true }).fill("Регион 2");
+  await btn("Добавить организацию");
+  await btn("Далее");
+  await btn("Открыть SciAtlas");
+  await p.getByText("Здравствуйте, Пётр").waitFor();
+  await snap("overview");
+  await btn("Финансирование");
+  await btn("Фильтры");
+  await p
+    .getByLabel("Формат", { exact: true })
+    .selectOption("Студенческие конкурсы");
+  assert.equal(
+    await p
+      .getByRole("button", { name: /Регион 2/ })
+      .getAttribute("aria-pressed"),
+    "true",
+  );
+  await btn("Регион 1");
+
+  await snap("finance");
+  await btn("Личный кабинет");
+  await btn("О себе");
+  assert.equal(
+    await p.getByLabel("Страна", { exact: true }).inputValue(),
+    "Россия",
+  );
+  await snap("about");
+  await btn("Публикации");
+  await p.locator("summary").click();
+  await field(
+    "Названия статей, по одному в строке",
+    "Климат и почвы\nВторая работа\nКлимат и почвы",
+  );
+  await btn("Добавить в список");
+  await p.getByText(/Мои работы · 2/).waitFor();
+  await snap("papers");
+  await p.getByPlaceholder("Поиск по названию").fill("вторая");
+  assert.equal(await p.locator(".paperRow").count(), 1);
+  await btn("Темы");
+  await p.getByPlaceholder("Добавить тему").first().fill("Биогеография");
+  await p.getByPlaceholder("Добавить тему").first().press("Enter");
+  await btn("Конференции");
+  await btn("Фильтры");
+  await btn("Биогеография");
+  await p.keyboard.press("Escape");
+  assert.equal(await p.locator(".searchFilters").isVisible(), false);
+  await p.keyboard.press("Meta+Shift+f");
+  assert.equal(
+    await p.getByText("Биогеография", { exact: true }).isVisible(),
+    false,
+  );
+  await p.getByText("Почвоведение", { exact: true }).waitFor();
+  await p.getByLabel("Добавить страну").fill("Кит");
+  await p.getByLabel("Добавить страну").press("Enter");
+  await p.getByLabel("Период").selectOption("year");
+  await p.getByText(/Китай/).first().waitFor();
+  await snap("event");
+  for (const name of [
+    "Индия",
+    "Вьетнам",
+    "Беларусь",
+    "Индонезия",
+    "Казахстан",
+    "Узбекистан",
+  ]) {
+    const f = p.getByLabel("Добавить страну");
+    await f.fill(name);
+    await f.press("Enter");
+  }
+  await p.getByLabel("Добавить страну").focus();
+  const bounds = await p.locator(".searchFilters").boundingBox();
+  const menu = await p.locator(".searchFilters .countryOptions").boundingBox();
+  assert.ok(
+    menu.x >= bounds.x && menu.x + menu.width <= bounds.x + bounds.width,
+  );
+  await snap("country");
+  for (const name of [
+    "Индия",
+    "Вьетнам",
+    "Беларусь",
+    "Индонезия",
+    "Казахстан",
+    "Узбекистан",
+  ])
+    await btn("Убрать " + name);
+
+  await btn("Убрать Китай");
+  await btn("Фильтры");
+  assert.ok(!(await p.locator(".searchFilters").isVisible()));
+  await p.keyboard.press("Meta+n");
+  await field("Название", "Пробная конференция");
+  await field("Город и площадка", "Москва");
+  await field("Начало", "2027-07-14");
+  await field("Окончание", "2027-07-17");
+  await p
+    .locator("dialog")
+    .getByRole("button", { name: "Добавить", exact: true })
+    .click();
+  await btn("Принять участие");
+  await p.getByText("Создать план поездки").click();
+  await btn("Создать черновик");
+  await btn("Фильтры поездки");
+  await field("Откуда", "Казань");
+  await p.keyboard.press("Escape");
+  assert.equal(await p.locator(".tripFilters:popover-open").count(), 0);
+  await p.getByText("Расходы и экспорт").click();
+  await field("Проживание", "4500");
+  await snap("trip");
+  await btn("Заявка");
+  await field("Название выступления", "Тестовая заявка");
+  await p.keyboard.press("Escape");
+  await btn("Мои поездки");
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("run");
+    ipcMain.handle("run", () => ({
+      options: [
+        {
+          title: "Ночной поезд",
+          category: "Поезд",
+          leg: "out",
+          amount: 3500,
+          fares: { Плацкарт: 3500, Купе: 5000, СВ: 9000 },
+          times: "18:10 → 06:10",
+          duration: "12 ч",
+          price: "от 3 500 ₽",
+          url: "https://example.org/train",
+        },
+        {
+          title: "Гостиница «Пример»",
+          category: "Отель",
+          leg: "hotel",
+          amount: 13500,
+          detail: "Тестовый адрес",
+          duration: "800 м",
+          price: "4 500 ₽ за ночь",
+          url: "https://example.org/hotel",
+        },
+      ],
+    }));
+    ipcMain.removeHandler("photo");
+    ipcMain.handle("photo", () => "");
+  });
+  await btn("Подобрать маршрут и отели");
+  await p.getByText("Ночной поезд").waitFor();
+  await snap("travel");
+  await p.locator(".offerLine input").first().check();
+  const coach = p.locator(".coachSelect").first();
+  assert.equal(await coach.inputValue(), "Плацкарт");
+  await coach.selectOption("СВ");
+  assert.match(await p.locator(".tripTotal").innerText(), /9\s000/);
+  await p.keyboard.press("Meta+Shift+f");
+  await btn("Купе");
+  await btn("Плацкарт");
+  await btn("Готово");
+  assert.equal(await p.locator(".coachSelect option").count(), 2);
+  assert.equal(await p.locator(".offerLine input").first().isChecked(), false);
+  await coach.selectOption("Купе");
+  await btn("Проживание · 1");
+  await p.locator(".offerLine input").first().check();
+  assert.match(await p.locator(".tripTotal").innerText(), /18\s500/);
+  await btn("К оформлению");
+  assert.equal(await p.locator(".bookingRow").count(), 2);
+  await p.locator(".bookingRow input").first().check();
+  await p.getByText("Следить за ценами", { exact: true }).click();
+  await btn("Свернуть");
+  await btn("Обновить цены и маршрут");
+  await p.getByText("К оформлению", { exact: true }).waitFor();
+  await btn("К оформлению");
+  assert.ok(await p.locator(".bookingRow input").first().isChecked());
+  assert.match(await p.locator(".bookingSteps").innerText(), /Купе/);
+  assert.match(await p.locator(".tripTotal").innerText(), /18\s500/);
+  await snap("stay");
+  await btn("Календарь");
+  await snap("cal");
+  await app.evaluate(({ BrowserWindow, nativeTheme }) => {
+    nativeTheme.themeSource = "dark";
+    BrowserWindow.getAllWindows()[0].setSize(920, 625);
+  });
+  await btn("Мобильность");
+  await btn("Фильтры");
+  const addTag = async (name) => {
+    const box = p.getByPlaceholder("Добавить тему");
+    await box.fill(name);
+    await box.press("Enter");
+  };
+  const count = async () => p.locator(".topicList button").count();
+  const original = await count();
+  assert.equal(original, 3);
+  for (let i = 0; i < 32; i++) await addTag("Направление " + i);
+  const long = "Исследование ".repeat(18).trim();
+  await addTag(long);
+  await addTag("  биОгеография ");
+  assert.equal(await count(), original + 33);
+  await p.locator(".topicList button").last().scrollIntoViewIfNeeded();
+  await snap("largeTags");
+  assert.ok(
+    await p
+      .locator(".topicList")
+      .evaluate(
+        (el) =>
+          el.clientHeight <= 80 &&
+          el.scrollHeight > el.clientHeight &&
+          el.scrollWidth === el.clientWidth,
+      ),
+  );
+  await btn(long);
+  assert.equal(await count(), original + 32);
+  await btn("Убрать все");
+  assert.equal(await count(), 0);
+  await p.locator(".query").click();
+  assert.ok(!(await p.locator(".searchFilters").isVisible()));
+  await btn("Фильтры");
+  assert.equal(await count(), 0);
+  await btn("Из профиля");
+  assert.equal(await count(), 3);
+  await btn("Убрать все");
+  await btn("Настройки");
+  await p.getByLabel("Тема", { exact: true }).selectOption("dark");
+  await p.getByText("Qwen", { exact: true }).click();
+  await p.getByRole("button", { name: /Скачать Qwen/ }).waitFor();
+  await snap("settings");
+  await btn("Мобильность");
+  await btn("Найти");
+  await p
+    .getByText("Скачайте Qwen или выберите ChatGPT", { exact: true })
+    .waitFor();
+  await btn("Личный кабинет");
+  await snap("profileSmall");
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("profile");
+    ipcMain.handle("profile", (_, req) => {
+      const stats = {
+        source: "OpenAlex",
+        name: "Тестовый автор",
+        id: "A12345",
+        org: "Университет",
+        h: 12,
+        i10: 15,
+        count: 42,
+        citations: 435,
+        updated: new Date().toISOString(),
+        years: [2, 8, 11, 45, 36, 55, 78, 94, 106].map((citations, i) => ({
+          year: 2018 + i,
+          citations,
+        })),
+      };
+      if (req.mode === "find")
+        return [
+          {
+            ...stats,
+            ...(req.value === "Другой"
+              ? { id: "A12346", name: "Другой автор" }
+              : {}),
+          },
+        ];
+      return { stats, papers: ["Земной покров", "Вторая работа"] };
+    });
+  });
+  await btn("Найти автора");
+  await btn("Это я");
+  await p.getByText("Цитирования по годам").waitFor();
+  await snap("metricsSmall");
+  await field("Имя для сравнения", "Другой");
+  await btn("Найти коллегу");
+  await btn("Сравнить");
+  await app.evaluate(({ BrowserWindow, nativeTheme }) => {
+    nativeTheme.themeSource = "light";
+    BrowserWindow.getAllWindows()[0].setSize(1210, 808);
+  });
+  await p.locator(".scroll").evaluate((el) => (el.scrollTop = 0));
+  await snap("metrics");
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("checkUpdate");
+    ipcMain.handle("checkUpdate", () => ({
+      version: "0.6.1",
+      size: 128000000,
+    }));
+  });
+  await btn("Настройки");
+  await btn("Проверить обновления");
+  await p.getByRole("button", { name: /Скачать 0.6.1/ }).waitFor();
+  await p.getByText("Проверять GitHub раз в сутки").click();
+  await snap("updates8");
+  const about = p.getByRole("region", { name: "О приложении" });
+  await about.scrollIntoViewIfNeeded();
+  assert.equal(
+    await about.getByRole("link", { name: "Telegram" }).getAttribute("href"),
+    "https://t.me/d_krivoguz",
+  );
+  assert.equal(
+    await about.getByRole("link", { name: "ЮФУ" }).getAttribute("href"),
+    "https://sfedu.ru/",
+  );
+  await about
+    .locator("img")
+    .first()
+    .evaluate((i) => i.decode());
+  await about.locator(".university").evaluate((i) => i.decode());
+  await snap("aboutDark9");
+  await p.getByLabel("Тема", { exact: true }).selectOption("light");
+  await snap("about9");
+  await p.getByLabel("Тема", { exact: true }).selectOption("dark");
+  await p.getByText("ChatGPT", { exact: true }).click();
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("run");
+    let checked = false;
+    ipcMain.handle("run", async (event, task) => {
+      if (task.mode === "tags")
+        return {
+          tags: [
+            { label: "Геоморфология рек", papers: [1] },
+            ...[
+              "Геоинформатика",
+              "Гидрология",
+              "Геоинформатика",
+              "Агроэкология",
+              "Экология городов",
+              "Дистанционное зондирование Земли",
+              "Ландшафтоведение",
+              "Океанология",
+            ].map((label) => ({ label, papers: [1, 2] })),
+          ],
+        };
+      if (task.input.group === "events") {
+        if (checked) return { items: [] };
+        checked = true;
+      }
+      if (task.input.group === "events")
+        return {
+          items: [
+            {
+              title: "Научные чтения · тест",
+              kind: "Конференция",
+              host: "Тестовый университет",
+              countryCode: "RU",
+              start: "2027-10-12",
+              end: "2027-10-14",
+              deadline: "2027-08-01",
+              abstractDue: "2027-07-01",
+              paperDue: "2027-08-30",
+              dates: [{ label: "Оплата", date: "2027-09-10" }],
+              attendance: "Очно и онлайн",
+              fees: "Слушатели · бесплатно\nДокладчики · 1650 ₽",
+              city: "Казань",
+              theme: "Климатология",
+              languages: "русский, английский",
+              terms:
+                "Организаторы сообщают, что традиционно принимаются заявки",
+              indexing: "РИНЦ · заявлено организатором",
+              source: "https://example.org",
+            },
+          ],
+        };
+      const items = [
+        {
+          title: "Первая группа",
+          start: "2027-01-03",
+          countryCode: "RU",
+          host: "РНФ",
+          deadline: "2027-05-01",
+          fees: "До 2 млн ₽ в год",
+          eligibility: "Молодые учёные",
+          priorities: "Науки о Земле",
+          documents: "Анкета",
+          source: "https://example.org",
+        },
+      ];
+      event.sender.send("progress", {
+        group: task.input.group,
+        items,
+        criteria: task.input,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 2300));
+      return {
+        items: [
+          ...items,
+          {
+            title: "Вторая группа",
+            start: "2027-02-04",
+            countryCode: "RU",
+            host: "Минобрнауки",
+            deadline: "2027-05-31",
+          },
+        ],
+      };
+    });
+  });
+  await btn("Конференции");
+  await btn("Найти");
+  await p.getByText("Научные чтения · тест").first().waitFor();
+  await snap("searchList");
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("eventFacts");
+    ipcMain.handle("eventFacts", () => ({}));
+  });
+  await p.getByText("Научные чтения · тест").first().click();
+  await p
+    .locator(".eventSpecs")
+    .filter({ hasText: "русский, английский" })
+    .waitFor();
+  assert.equal(await p.getByText(/Организаторы сообщают/).count(), 0);
+  await snap("facts");
+  await p.getByRole("button", { name: "Сборник и индексация" }).hover();
+  await p
+    .getByText(/заявлено организатором/)
+    .last()
+    .waitFor();
+  await p.keyboard.press("Escape");
+  await p.keyboard.press("Escape");
+  await btn("Найти");
+  await p.getByText("Результатов · 0").waitFor();
+  await p.getByText("Научные чтения · тест").first().waitFor();
+  await btn("Финансирование");
+  await btn("Фильтры");
+  await btn("Климатология");
+  await btn("Найти");
+  assert.ok(!(await p.locator(".searchFilters").isVisible()));
+  await p.getByText("Первая группа", { exact: true }).first().waitFor();
+  await btn("Личный кабинет");
+  await btn("Темы");
+  await btn("Найти темы с ИИ после текущей задачи");
+  await btn("Отменить анализ в очереди");
+  await btn("Найти темы с ИИ после текущей задачи");
+  await p.getByText("Геоморфология рек", { exact: true }).first().waitFor();
+  await snap("topics7");
+  assert.equal(await p.locator(".idea").count(), 8);
+  assert.doesNotMatch(await p.locator(".ideas").innerText(), /Работы/);
+  await btn("Убрать предложение Океанология");
+  await p.locator(".idea").getByText("Геоинформатика", { exact: true }).click();
+  await p
+    .locator(".tags button")
+    .getByText("Геоинформатика", { exact: true })
+    .first()
+    .waitFor();
+  assert.equal(await p.locator(".idea").count(), 6);
+  await btn("Календарь");
+  await p
+    .locator("nav")
+    .getByRole("button", { name: /Финансирование/ })
+    .click();
+  await p.getByText("Вторая группа", { exact: true }).first().waitFor();
+  await p.getByLabel("Фонд", { exact: true }).selectOption("РНФ");
+  await p.locator(".fact").filter({ hasText: "До 2 млн ₽ в год" }).waitFor();
+  await p.getByLabel("Фонд", { exact: true }).selectOption("");
+  await snap("results");
+  const y = async () => (await p.locator(".entry").first().boundingBox()).y;
+  const top = await y();
+  assert.ok(top < 175);
+  assert.ok((await p.locator(".searchbox").boundingBox()).height <= 56);
+  await btn("Фильтры");
+  assert.equal(top, await y());
+  await btn("Фильтры");
+  assert.equal(top, await y());
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].setSize(920, 625),
+  );
+  await p.getByLabel("Поисковый запрос").fill("Тест");
+  await snap("resultsSmall");
+  await btn("Очистить запрос");
+  await btn("Фильтры");
+  await p.getByLabel("Период").selectOption("custom");
+  await p.getByLabel("С", { exact: true }).waitFor();
+  await snap("custom");
+  await btn("Обзор");
+  await snap("dark");
+  await app.close();
+  ({ app, p } = await launch());
+  await p.getByText("Мои поездки", { exact: true }).first().waitFor();
+  let data = await p.evaluate(() => window.atlas.load());
+  assert.ok(!data.results.funds.criteria.topics.includes("Климатология"));
+  await btn("Мобильность");
+  await btn("Фильтры");
+  assert.equal(await count(), 0);
+  await p
+    .locator("nav")
+    .getByRole("button", { name: /Конференции/ })
+    .click();
+  await btn("Фильтры");
+  assert.equal(await count(), 2);
+  assert.equal(
+    await p.locator(".topicList").getByText("Биогеография").count(),
+    0,
+  );
+  assert.equal(data.papers.length, 3);
+  assert.equal(data.peers.length, 1);
+  assert.equal(data.metrics.OpenAlex.h, 12);
+  assert.deepEqual(data.criteria.events.countries, ["RU"]);
+  assert.equal(data.entries.length, 4);
+  assert.equal(
+    data.entries.find((x) => x.trip).trip.expenses["Проживание"],
+    "4500",
+  );
+  assert.equal(
+    data.entries.find((x) => x.trip).application.subject,
+    "Тестовая заявка",
+  );
+  assert.equal(data.entries.find((x) => x.trip).calendar, true);
+  assert.equal(data.profile.name, "Тест Пётр Иванович");
+  assert.deepEqual(errors, []);
+  console.log("PASS Mac workflow");
+} catch (e) {
+  await snap("error");
+  console.log(await p.locator("body").innerText(), errors);
+  throw e;
+} finally {
+  await app.close();
+}

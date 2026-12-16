@@ -1,0 +1,886 @@
+import { nextCheck, params, updatePlan } from "./tripPlan";
+import { titleSearch, displayTitle } from "./eventText";
+import React, { useEffect, useState, useRef } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Home,
+  CalendarDays,
+  PanelsTopLeft,
+  Landmark,
+  Globe2,
+  Presentation,
+  ClipboardList,
+  Bookmark,
+  BriefcaseBusiness,
+  Users,
+  Settings2,
+  CircleUserRound,
+  PanelLeft,
+  ChevronRight,
+  ChevronLeft,
+  Plus,
+  X,
+  MessageCircle,
+  Search,
+  ArrowUp,
+  ArrowRight,
+  Compass,
+  FileText,
+  MapPin,
+  Check,
+  Trash2,
+  LoaderCircle,
+  Download,
+  BookOpen,
+} from "lucide-react";
+import {
+  api,
+  addResults,
+  init,
+  db,
+  patch,
+  change,
+  id,
+  day,
+  pretty,
+  useDB,
+  kinds,
+  Kind,
+  sections,
+  calendarFile,
+  schedule,
+  allTags,
+  region,
+  fail,
+} from "./model";
+import {
+  Context,
+  useUI,
+  Modal,
+  Field,
+  Tags,
+  Calendar,
+  Reply,
+  Empty,
+  Link,
+} from "./ui";
+import { Lookup } from "./Metrics";
+import { autoTags, pubInput } from "./model";
+import { Settings, Profile } from "./Personal";
+import { Manual, Detail, Rows, Explore, Trips } from "./Explore";
+import "./styles.css";
+const pages: any = {
+  home: ["Обзор", Home],
+  calendar: ["Календарь", CalendarDays],
+  events: ["Конференции", Presentation],
+  funds: ["Финансирование", Landmark],
+  mobility: ["Мобильность", Globe2],
+  applications: ["Мои заявки", ClipboardList],
+  trips: ["Мои поездки", BriefcaseBusiness],
+  favorites: ["Избранное", Bookmark],
+  contacts: ["Контакты", Users],
+  chat: ["Ассистент", MessageCircle],
+  profile: ["Личный кабинет", CircleUserRound],
+  settings: ["Настройки", Settings2],
+};
+const groups = [
+  ["", "home", "calendar"],
+  ["Возможности", "events", "funds", "mobility"],
+  ["Моя работа", "applications", "trips", "favorites", "contacts"],
+  ["", "chat"],
+];
+function Welcome() {
+  const [step, set] = useState(0);
+  const close = () => patch({ welcome: false });
+  return (
+    <Modal
+      title={
+        [
+          "Добро пожаловать в SciAtlas",
+          "Научный помощник",
+          "Личный кабинет",
+          "Темы поиска",
+        ][step]
+      }
+      close={close}
+    >
+      {step === 0 && (
+        <div className="welcome">
+          <img src="./mark.png" width="122" alt="" />
+          <h2>Наука и возможности</h2>
+          <p>
+            Находите конференции, конкурсы и научные стажировки. Готовьте заявки
+            и планируйте поездки в одном месте.
+          </p>
+          <div className="feature">
+            <Compass />
+            <div>
+              <b>Поиск с помощником</b>
+              <small>Выберите ChatGPT или локальную Qwen.</small>
+            </div>
+          </div>
+          <div className="feature">
+            <BookOpen />
+            <div>
+              <b>Ваши научные интересы</b>
+              <small>
+                Укажите темы сами или добавьте публикации в профиле.
+              </small>
+            </div>
+          </div>
+        </div>
+      )}
+      {step === 1 && <Settings compact />}
+      {step === 2 && <Profile compact />}
+      {step === 3 && (
+        <>
+          <Lookup compact />
+          <div className="row flex-wrap">
+            {autoTags().map((t) => (
+              <span className="subject" key={t}>
+                {t}
+              </span>
+            ))}
+          </div>
+          <Tags
+            values={db.tags.current}
+            on={(current) => patch({ tags: { ...db.tags, current } })}
+          />
+        </>
+      )}
+      <div className="row pt-3">
+        <button className="textlink" onClick={close}>
+          Настроить позже
+        </button>
+        <div className="grow" />
+        {step > 0 && <button onClick={() => set(step - 1)}>Назад</button>}
+        <button
+          className="primary"
+          onClick={() => {
+            if (step === 2)
+              document.getElementById("save-affiliation")?.click();
+            if (step === 3) close();
+            else set(step + 1);
+          }}
+        >
+          {["Начать", "Продолжить", "Далее", "Открыть SciAtlas"][step]}
+          <ArrowRight />
+        </button>
+      </div>
+    </Modal>
+  );
+}
+function Composer() {
+  const { go, run, busy } = useUI();
+  const [value, set] = useState(""),
+    [web, online] = useState(false);
+  function send() {
+    if (!value.trim() || busy) return;
+    const q = value.trim();
+    run(
+      "chat",
+      {
+        history: db.history
+          .slice(-4)
+          .map((x) => [x.q, x.answer.slice(0, 2000)]),
+        q,
+        web,
+      },
+      (r) => patch({ history: [...db.history, { q, ...r }] }),
+    );
+    if (db.settings.engine) {
+      go("chat");
+      set("");
+    }
+  }
+  return (
+    <div className="compose">
+      <textarea
+        aria-label="Вопрос помощнику"
+        placeholder="Спросите о конференции, заявке или поездке…"
+        value={value}
+        onChange={(e) => set(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            send();
+          }
+        }}
+      />
+      <div className="row">
+        <button
+          className={"plain " + (web ? "blue" : "")}
+          onClick={() => online(!web)}
+          aria-pressed={web}
+        >
+          <Globe2 />
+          Поиск в интернете{web && <Check />}
+        </button>
+        <small className="ml-auto">
+          {db.settings.engine === "codex"
+            ? "ChatGPT"
+            : db.settings.engine === "qwen"
+              ? "Qwen"
+              : ""}
+        </small>
+        <button
+          title="Отправить"
+          className="primary send"
+          disabled={busy || !value.trim()}
+          onClick={send}
+        >
+          <ArrowUp />
+        </button>
+      </div>
+    </div>
+  );
+}
+function HomePage() {
+  const { open, go } = useUI();
+  const ready = db.entries.filter(
+    (x) =>
+      (x.trip?.plan?.version === 2 && x.trip.plan.options.length) || x.proposal,
+  );
+  return (
+    <div className="overview">
+      <div className="overviewmain">
+        <div>
+          <small className="dateline">
+            {new Date().toLocaleDateString("ru-RU", {
+              weekday: "long",
+              day: "numeric",
+              month: "long",
+            })}
+          </small>
+          <h1>
+            {db.profile.name?.trim() || db.profile.latin?.trim()
+              ? "Здравствуйте, " +
+                (db.profile.name?.trim().split(/\s+/)[1] ||
+                  db.profile.name?.trim() ||
+                  db.profile.latin.trim().split(/\s+/)[0])
+              : "Обзор возможностей"}
+          </h1>
+        </div>
+        <div className="quick">
+          {kinds.map((k, i) => {
+            const [label, Icon] = pages[k];
+            return (
+              <button key={k} className="line" onClick={() => go(k)}>
+                <span className={"symbol tone" + i}>
+                  <Icon />
+                </span>
+                <span className="grow">
+                  <b>{label}</b>
+                  <small>
+                    {
+                      [
+                        "Конференции, симпозиумы и семинары",
+                        "Гранты, стипендии и студенческие конкурсы",
+                        "Стажировки, школы и принимающие лаборатории",
+                      ][i]
+                    }
+                  </small>
+                </span>
+                <ChevronRight />
+              </button>
+            );
+          })}
+        </div>
+        {ready.length > 0 && (
+          <div>
+            <h3>От помощника</h3>
+            {ready.slice(0, 4).map((x) => (
+              <button key={x.id} className="line" onClick={() => open(x.id)}>
+                <Check className="blue" />
+                <span>
+                  {x.trip?.plan?.version === 2 && x.trip.plan.options.length
+                    ? "Маршрут подобран"
+                    : "Темы подготовлены"}
+                  <small>{displayTitle(x)}</small>
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+        {db.entries.length > 0 ? (
+          <div>
+            <h3 className="mb-2">Последние находки</h3>
+            <Rows items={db.entries.slice(0, 4)} />
+          </div>
+        ) : (
+          <button className="profileRow" onClick={() => go("profile")}>
+            <BookOpen />
+            <span>
+              <b>Публикации и научные интересы</b>
+              <small>
+                {db.papers.length || allTags().length
+                  ? "Работ · " +
+                    db.papers.length +
+                    "    Тем · " +
+                    allTags().length
+                  : "Добавьте свои статьи, чтобы подобрать темы поиска"}
+              </small>
+            </span>
+            <ChevronRight className="ml-auto" />
+          </button>
+        )}
+        <Composer />
+      </div>
+      <aside>
+        <Calendar compact />
+      </aside>
+    </div>
+  );
+}
+function Contacts() {
+  const [draft, set] = useState<any>(null);
+  return (
+    <>
+      <button className="primary mb-4" onClick={() => set({ id: id() })}>
+        <Plus />
+        Новый контакт
+      </button>
+      {db.contacts.length === 0 && (
+        <Empty icon={Users} title="Сохраните коллегу и заметку о встрече" />
+      )}
+      {db.contacts.map((x) => (
+        <button className="line" key={x.id} onClick={() => set(x)}>
+          <CircleUserRound />
+          <span>
+            {x.name}
+            <small>
+              {x.org} · {x.email}
+            </small>
+          </span>
+          <ChevronRight className="ml-auto" />
+        </button>
+      ))}
+      {draft && (
+        <Modal title="Контакт" close={() => set(null)}>
+          {Object.entries({
+            name: "Имя",
+            org: "Организация",
+            email: "Электронная почта",
+            notes: "Где встретились и о чём договорились",
+          }).map(([k, l]) => (
+            <Field
+              key={k}
+              label={l}
+              area={k === "notes"}
+              value={draft[k]}
+              on={(v) => set({ ...draft, [k]: v })}
+            />
+          ))}
+          <div className="row">
+            <button
+              className="primary"
+              disabled={!draft.name?.trim()}
+              onClick={() => {
+                patch({
+                  contacts: [
+                    draft,
+                    ...db.contacts.filter((x) => x.id !== draft.id),
+                  ],
+                });
+                set(null);
+              }}
+            >
+              Сохранить
+            </button>
+            {db.contacts.some((x) => x.id === draft.id) && (
+              <button
+                onClick={() => {
+                  if (confirm("Удалить контакт?")) {
+                    patch({
+                      contacts: db.contacts.filter((x) => x.id !== draft.id),
+                    });
+                    set(null);
+                  }
+                }}
+              >
+                Удалить
+              </button>
+            )}
+          </div>
+        </Modal>
+      )}
+    </>
+  );
+}
+function Page({ page }) {
+  const { go } = useUI();
+  switch (page) {
+    case "home":
+      return <HomePage />;
+    case "contacts":
+      return <Contacts />;
+    case "settings":
+      return <Settings />;
+    case "profile":
+      return <Profile />;
+    case "chat":
+      return (
+        <div className="chat stack">
+          {!!db.history.length && (
+            <button
+              className="plain ml-auto"
+              onClick={() => {
+                if (confirm("Очистить историю?")) patch({ history: [] });
+              }}
+            >
+              <Trash2 />
+              Очистить
+            </button>
+          )}
+          {!db.history.length && (
+            <Empty icon={MessageCircle} title="Задайте вопрос">
+              {!db.settings.engine && (
+                <button onClick={() => go("settings")}>
+                  Выбрать помощника
+                </button>
+              )}
+            </Empty>
+          )}
+          {db.history.map((h, i) => (
+            <div key={i}>
+              <b>{h.q}</b>
+              <Reply data={h} />
+            </div>
+          ))}
+          <Composer />
+        </div>
+      );
+    case "calendar":
+      return (
+        <>
+          <Calendar />
+          {schedule().length > 0 && (
+            <button
+              className="mt-4"
+              onClick={() => api.export({ text: calendarFile(), ext: "ics" })}
+            >
+              <Download />
+              Экспорт в календарь
+            </button>
+          )}
+        </>
+      );
+    case "trips":
+      return <Trips />;
+    case "applications":
+    case "favorites":
+      return (
+        <Rows
+          items={db.entries.filter((x) =>
+            page === "applications" ? x.application : x.star,
+          )}
+          empty={
+            {
+              applications:
+                "Создайте заявку из карточки мероприятия или конкурса",
+
+              favorites: "Отметьте интересные объявления закладкой",
+            }[page]
+          }
+        />
+      );
+    default:
+      return <Explore group={page} key={page} />;
+  }
+}
+import { useUpdates } from "./Updates";
+function App() {
+  const data = useDB();
+  const updates = useUpdates(data.settings.updates);
+  const hasUpdate = updates.next && !updates.next.missing;
+  useEffect(() => {
+    document.documentElement.dataset.appearance = data.settings.theme;
+    api.theme(data.settings.theme);
+  }, [data.settings.theme]);
+  const [page, go] = useState("home"),
+    [detail, show] = useState(""),
+    [manual, create] = useState(false),
+    [find, search] = useState(""),
+    [small, collapse] = useState(false),
+    [busy, job] = useState(""),
+    [msg, message] = useState(""),
+    [status, info] = useState(""),
+    [error, warn] = useState("");
+  useEffect(() => {
+    let stopped = false,
+      checking = false;
+    const attempts = new Map<string, number>();
+    async function refresh() {
+      if (stopped || checking || db.welcome) return;
+      checking = true;
+      try {
+        for (const x of db.entries) {
+          if (stopped) return;
+          const t = x.trip,
+            d = nextCheck(t);
+          if (
+            !d ||
+            d > day() ||
+            t.depart < day() ||
+            Date.now() - (attempts.get(x.id) || 0) < 3600000
+          )
+            continue;
+          attempts.set(x.id, Date.now());
+          try {
+            const rows = await api.refreshTrip(params(t));
+            const now = db.entries.find((y) => y.id === x.id)?.trip;
+            if (
+              stopped ||
+              !rows?.length ||
+              !now?.watch ||
+              now.plan !== t.plan ||
+              JSON.stringify(params(now)) !== t.plan.key
+            )
+              continue;
+            change(x.id, {
+              trip: { ...now, plan: updatePlan(now.plan, t.plan.key, rows) },
+            });
+          } catch {}
+        }
+      } finally {
+        checking = false;
+      }
+    }
+    const first = setTimeout(refresh, 24000),
+      loop = setInterval(refresh, 30 * 60 * 1000);
+    return () => {
+      stopped = true;
+      clearTimeout(first);
+      clearInterval(loop);
+    };
+  }, []);
+  const refreshed = useRef(false);
+  useEffect(() => {
+    let disposed = false;
+    const check = async () => {
+      const mode = db.settings.refresh || "daily";
+      const last = db.results.events?.criteria;
+      if (
+        !last ||
+        db.welcome ||
+        mode === "off" ||
+        (mode === "launch" && refreshed.current) ||
+        (mode === "daily" && db.settings.eventsChecked === day())
+      )
+        return;
+      const saved = db.criteria.events || {};
+      const criteria = {
+        ...last,
+        ...saved,
+        countries: saved.countries || last.countries || ["RU"],
+        region: "",
+        extra: "",
+        topics: saved.manualTopics ? saved.topics || [] : allTags(),
+      };
+      if (saved.period === "year") {
+        const year = new Date().getFullYear() + 1;
+        criteria.from = year + "-01-01";
+        criteria.to = year + "-12-31";
+      } else if (
+        saved.period !== "custom" &&
+        (saved.period || (!saved.from && !saved.to))
+      ) {
+        const end = new Date(),
+          date = end.getDate();
+        end.setMonth(end.getMonth() + Number(saved.period || 12) + 1, 0);
+        end.setDate(Math.min(date, end.getDate()));
+        criteria.from = day();
+        criteria.to = day(end);
+      }
+      refreshed.current = true;
+      try {
+        const rows = await api.refreshEvents(criteria);
+        if (disposed || db.settings.refresh === "off") return;
+        if (rows.length)
+          addResults("events", rows, db.results.events?.criteria || criteria);
+        patch({ settings: { ...db.settings, eventsChecked: day() } });
+      } catch {}
+    };
+    const t = setTimeout(check, 15000),
+      loop = setInterval(check, 30 * 60 * 1000);
+    return () => {
+      disposed = true;
+      clearTimeout(t);
+      clearInterval(loop);
+    };
+  }, [data.settings.refresh]);
+  const timer = useRef<any>(null);
+  function toast(s) {
+    message(s);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => message(""), 4500);
+  }
+  function open(uid) {
+    message("");
+    change(uid, { read: true });
+    show(uid);
+    search("");
+  }
+  useEffect(() => {
+    api.progress((value) => {
+      if (typeof value === "string") info(value);
+      else if (value.items && kinds.includes(value.group))
+        addResults(value.group, value.items, value.criteria);
+    });
+  }, []);
+  useEffect(() => {
+    function keys(e) {
+      if (!e.metaKey) return;
+      if (e.code === "Comma") {
+        e.preventDefault();
+        go("settings");
+      }
+      if (["KeyK", "KeyF"].includes(e.code) && !e.shiftKey) {
+        e.preventDefault();
+        document.querySelector<HTMLInputElement>("#find")?.focus();
+      }
+      if (e.code === "KeyN" && !document.querySelector("dialog")) {
+        e.preventDefault();
+        create(true);
+      }
+    }
+    window.addEventListener("keydown", keys);
+    return () => window.removeEventListener("keydown", keys);
+  }, []);
+  const [queued, setQueued] = useState<any>(null);
+  useEffect(() => {
+    if (busy || !queued) return;
+    setQueued(null);
+    if (
+      queued.engine !== db.settings.engine ||
+      JSON.stringify(pubInput()) !== JSON.stringify(queued.input)
+    )
+      return toast(
+        "Профиль или помощник изменился. Запустите анализ тем заново",
+      );
+    void run("tags", queued.input, queued.success);
+  }, [busy, queued]);
+  async function run(mode, input, success) {
+    if (mode === "tags" && busy) {
+      if (busy === "Анализ публикаций") return;
+      setQueued(queued ? null : { input, success, engine: db.settings.engine });
+      return toast(
+        queued
+          ? "Анализ убран из очереди"
+          : "Анализ тем начнётся после текущей задачи",
+      );
+    }
+    if (busy) return toast("Дождитесь окончания задачи");
+    const direct =
+      (mode === "trip" && !input.assistant) ||
+      (mode === "search" &&
+        (input.group === "events" ||
+          (input.group === "funds" &&
+            input.countries?.includes("RU") &&
+            ["", "Все виды", "Гранты"].includes(input.type || "") &&
+            ["", "Все уровни", "Федеральные"].includes(input.scope || "") &&
+            !input.extra?.trim())));
+    if (!direct && !db.settings.engine) {
+      show("");
+      go("settings");
+      return toast("Выберите помощника");
+    }
+    if (!direct && mode !== "pull" && db.settings.engine === "qwen") {
+      const available = await api.status();
+      if (db.settings.engine === "qwen" && !available.qwen) {
+        show("");
+        go("settings");
+        return toast("Скачайте Qwen или выберите ChatGPT");
+      }
+    }
+    job(
+      {
+        translate: "Перевод названия",
+        tags: "Анализ публикаций",
+        pull: "Загрузка модели",
+        grant: "Подбор темы",
+        search: "Поиск объявлений",
+        trip: input.assistant
+          ? "Ищу предложения с ценой на даты поездки"
+          : "Расписание, цены и номера",
+        chat: "Ответ помощника",
+      }[mode],
+    );
+    info("");
+    warn("");
+    try {
+      const r = await api.run({ mode, input, settings: db.settings });
+      success(r);
+      if (!["search", "tags", "trip"].includes(mode)) toast("Готово");
+    } catch (e) {
+      warn(fail(e));
+    } finally {
+      job("");
+      info("");
+    }
+  }
+  function nav(k) {
+    const [label, Icon] = pages[k];
+    const n = data.entries.filter((x) => x.group === k && !x.read).length;
+    return (
+      <button
+        key={k}
+        className={"nav " + (page === k ? "active" : "")}
+        onClick={() => {
+          go(k);
+          search("");
+        }}
+        title={label}
+      >
+        <Icon />
+        <span>{label}</span>
+        {k === "settings" && hasUpdate && (
+          <small className="ml-auto" title="Доступно обновление">
+            ↑ {updates.next.version}
+          </small>
+        )}
+        {n > 0 && <small className="ml-auto">{n}</small>}
+      </button>
+    );
+  }
+  const selected = data.entries.find((x) => x.id === detail);
+  const notices = (
+    <>
+      {busy && (
+        <div className="notice">
+          <LoaderCircle className="animate-spin" />
+          {status || busy}
+          {busy === "Загрузка модели" && (
+            <progress max="100" value={status.match(/(\d+)%/)?.[1]} />
+          )}
+          <button className="plain ml-auto" onClick={() => api.cancel()}>
+            Отменить
+          </button>
+        </div>
+      )}
+      {error && (
+        <div className="notice error">
+          {error}
+          <button className="plain ml-auto" onClick={() => warn("")}>
+            <X />
+          </button>
+        </div>
+      )}
+    </>
+  );
+  return (
+    <Context.Provider
+      value={{
+        go,
+        open,
+        busy,
+        updates,
+        tagsQueued: !!queued,
+        run,
+        toast,
+        notices,
+        msg,
+      }}
+    >
+      <div className={"frame " + (small ? "mini" : "")}>
+        <nav>
+          <div className="drag" />
+          <div className="links">
+            {groups.map(([name, ...items], i) => (
+              <div className="group" key={i}>
+                {name && <h5>{name}</h5>}
+                {items.map(nav)}
+              </div>
+            ))}
+          </div>
+          <div className="bottom">
+            {nav("profile")}
+            {nav("settings")}
+          </div>
+        </nav>
+        <main>
+          <header>
+            <button
+              title="Боковая панель"
+              className="plain"
+              onClick={() => collapse(!small)}
+            >
+              <PanelLeft />
+            </button>
+            <b>{pages[page][0]}</b>
+            <div className="filter ml-auto">
+              <Search />
+              <input
+                placeholder="Поиск по записям"
+                value={find}
+                id="find"
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") search("");
+                }}
+                onChange={(e) => search(e.target.value)}
+              />
+              {find ? (
+                <button className="plain" onClick={() => search("")}>
+                  <X />
+                </button>
+              ) : (
+                <kbd>⌘K</kbd>
+              )}
+            </div>
+            <button
+              className="plain"
+              title="Добавить вручную ⌘N"
+              onClick={() => {
+                message("");
+                create(true);
+              }}
+            >
+              <Plus />
+            </button>
+          </header>
+          <div className="scroll" key={find ? "filter" : page}>
+            <div
+              className={
+                "page " +
+                (page === "profile" || page === "settings" ? "narrow" : "")
+              }
+            >
+              {notices}
+              {find ? (
+                <Rows
+                  items={data.entries.filter((x) =>
+                    [titleSearch(x), x.host, x.place, x.terms]
+                      .join(" ")
+                      .toLowerCase()
+                      .includes(find.toLowerCase()),
+                  )}
+                  empty="Нет совпадений"
+                />
+              ) : (
+                <>
+                  {page !== "home" && !kinds.includes(page as Kind) && (
+                    <h1 className="mb-5">{pages[page][0]}</h1>
+                  )}
+                  <Page page={page} />
+                </>
+              )}
+            </div>
+          </div>
+        </main>
+      </div>
+      {msg && (
+        <div role="status" className="toast">
+          {msg}
+        </div>
+      )}
+      {selected && <Detail item={selected} close={() => show("")} />}
+      {manual && <Manual close={() => create(false)} />}
+      {db.welcome && <Welcome />}
+    </Context.Provider>
+  );
+}
+init()
+  .then(() => createRoot(document.getElementById("root")!).render(<App />))
+  .catch((e) => {
+    document.body.textContent = fail(e);
+  });

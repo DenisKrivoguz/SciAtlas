@@ -1,0 +1,339 @@
+const stripTags = (value) =>
+  String(value ?? "")
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "")
+    .replace(/<[^>]+>/g, " ");
+const decodeHtml = (value) =>
+  stripTags(value)
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
+    .replace(/&#x([\da-f]+);/gi, (_, code) =>
+      String.fromCodePoint(Number.parseInt(code, 16)),
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+
+function googleScholarId(value) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return "";
+  let id = raw;
+  if (/^https?:\/\//i.test(raw)) {
+    let url;
+    try {
+      url = new URL(raw);
+    } catch {
+      return "";
+    }
+    if (
+      url.protocol !== "https:" ||
+      !/(^|\.)scholar\.google\.(com|ru)$/i.test(url.hostname)
+    )
+      return "";
+    id = url.searchParams.get("user") ?? "";
+  }
+  return /^[A-Za-z0-9_-]{4,64}$/.test(id) ? id : "";
+}
+
+function scholarTableRows(html) {
+  const tables = [
+    ...String(html).matchAll(/<table\b([^>]*)>([\s\S]*?)<\/table>/gi),
+  ];
+  const preferred = tables.find(([, attributes]) =>
+    /\bid\s*=\s*["']gsc_rsb_st["']/i.test(attributes),
+  );
+  const candidates = preferred
+    ? [preferred, ...tables.filter((table) => table !== preferred)]
+    : tables;
+  for (const [, , table] of candidates) {
+    const headings = [
+      ...table.matchAll(/<(?:th|td)\b[^>]*>([\s\S]*?)<\/(?:th|td)>/gi),
+    ].map(([, value]) => decodeHtml(value));
+    const recentHeading = headings.find((value) =>
+      /^since\s+\d{4}$/i.test(value),
+    );
+    const recentPeriod = recentHeading
+      ? `с ${recentHeading.match(/\d{4}/)?.[0]} года`
+      : "за недавний период";
+    const rows = [...table.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)]
+      .map(([, row]) => {
+        const cells = [
+          ...row.matchAll(/<(th|td)\b([^>]*)>([\s\S]*?)<\/\1>/gi),
+        ].map(([, tag, attributes, value]) => ({
+          tag: tag.toLowerCase(),
+          attributes,
+          text: decodeHtml(value),
+        }));
+        const labelCell =
+          cells.find((cell) => /\bgsc_rsb_sc1\b/i.test(cell.attributes)) ??
+          cells.find((cell) => cell.tag === "th") ??
+          cells[0];
+        if (!labelCell) return null;
+        const valueCells = cells.filter(
+          (cell) =>
+            cell !== labelCell &&
+            (cell.tag === "td" || /\bgsc_rsb_std\b/i.test(cell.attributes)),
+        );
+        const values = valueCells
+          .filter((cell) => /\d/.test(cell.text))
+          .map((cell) => Number(cell.text.replace(/[^\d]/g, "")) || 0);
+        const rawLabel = labelCell.text
+          .toLowerCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        const label = /citation|цитирован|引用/i.test(rawLabel)
+          ? "citations"
+          : /h\s*[- ]?index|индекс\s*h/i.test(rawLabel)
+            ? "h-index"
+            : /i10\s*[- ]?index|индекс\s*i10/i.test(rawLabel)
+              ? "i10-index"
+              : rawLabel;
+        return { label, values };
+      })
+      .filter((row) => row?.label && row.values.length);
+    if (rows.length) return { rows, recentPeriod };
+  }
+  return { rows: [], recentPeriod: "недавний период" };
+}
+
+function scholarCitationsByYear(html) {
+  const source = String(html ?? "");
+  const values = (className) =>
+    [
+      ...source.matchAll(
+        new RegExp(
+          `<span\\b[^>]*class=["'][^"']*\\b${className}\\b[^"']*["'][^>]*>([\\s\\S]*?)<\\/span>`,
+          "gi",
+        ),
+      ),
+    ].map(([, value]) => decodeHtml(value));
+  const years = values("gsc_g_t").map((value) =>
+    Number(value.match(/\b(?:19|20)\d{2}\b/)?.[0]),
+  );
+  const counts = values("gsc_g_al").map((value) =>
+    Number(value.replace(/[^\d]/g, "")),
+  );
+  return years
+    .map((year, index) => ({ year, citations: counts[index] }))
+    .filter(
+      (item) => Number.isInteger(item.year) && Number.isFinite(item.citations),
+    )
+    .sort((a, b) => a.year - b.year)
+    .filter(
+      (item, index, list) =>
+        index === list.findIndex((candidate) => candidate.year === item.year),
+    );
+}
+
+function parseGoogleScholarMetrics(html) {
+  const source = String(html ?? "");
+  if (
+    /unusual traffic|not a robot|captcha|automated queries|обнаружен необычный трафик/i.test(
+      source,
+    )
+  ) {
+    throw new Error(
+      "Google Scholar временно ограничил автоматическое чтение профиля. Повторите позже.",
+    );
+  }
+  const { rows, recentPeriod } = scholarTableRows(source);
+  if (!rows.length)
+    throw new Error(
+      "Google Scholar не вернул таблицу метрик для автоматического чтения. Это не означает, что профиль закрыт: сервис мог отдать страницу согласия или защиты от запросов. Попробуйте снова позже.",
+    );
+  const find = (label) => rows.find((row) => row.label === label)?.values ?? [];
+  const name = decodeHtml(
+    source.match(
+      /<div\b[^>]*id=["']gsc_prf_in["'][^>]*>([\s\S]*?)<\/div>/i,
+    )?.[1] ?? "",
+  );
+  const publications = [
+    ...source.matchAll(/<tr\b[^>]*class=["'][^"']*\bgsc_a_tr\b[^"']*["']/gi),
+  ].length;
+  const metrics = {
+    citations: find("citations"),
+    hIndex: find("h-index"),
+    i10Index: find("i10-index"),
+    visiblePublications: publications,
+    citationsByYear: scholarCitationsByYear(source),
+    recentPeriod,
+    name,
+    updatedAt: new Date().toISOString(),
+  };
+  if (
+    !metrics.citations.length ||
+    !metrics.hIndex.length ||
+    !metrics.i10Index.length
+  ) {
+    throw new Error(
+      "Google Scholar вернул страницу без полного набора метрик.",
+    );
+  }
+  return metrics;
+}
+
+async function get(url, service, html = false) {
+  let r;
+  try {
+    r = await fetch(url, {
+      signal: AbortSignal.timeout(16000),
+      headers: { Accept: html ? "text/html" : "application/json" },
+    });
+  } catch {
+    throw Error(service + " недоступен. Проверьте сеть и повторите.");
+  }
+  if (!r.ok)
+    throw Error(
+      service + " не предоставил данные (" + r.status + "). Повторите позже.",
+    );
+  return html ? r.text() : r.json();
+}
+const alex = (endpoint, params) =>
+  get(
+    "https://api.openalex.org/" + endpoint + "?" + new URLSearchParams(params),
+    "OpenAlex",
+  );
+function author(x) {
+  return {
+    id: x.id.split("/").pop(),
+    name: x.display_name,
+    org: x.last_known_institutions?.map((y) => y.display_name).join(", "),
+    orcid: x.orcid?.split("/").pop(),
+    source: "OpenAlex",
+    citations: x.cited_by_count,
+    h: x.summary_stats?.h_index,
+    i10: x.summary_stats?.i10_index,
+    count: x.works_count,
+    years: (x.counts_by_year || [])
+      .filter((y) => Number.isFinite(y.cited_by_count))
+      .map((y) => ({ year: y.year, citations: y.cited_by_count }))
+      .sort((a, b) => a.year - b.year),
+    updated: new Date().toISOString(),
+  };
+}
+async function profiles({ mode, value }) {
+  const q = String(value || "")
+    .trim()
+    .slice(0, 200);
+  if (!q) throw Error("Введите имя или идентификатор");
+  if (mode === "org") {
+    const data = await get(
+      "https://api.ror.org/v2/organizations?query=" + encodeURIComponent(q),
+      "ROR",
+    );
+    return data.items
+      .slice(0, 20)
+      .map((x) => {
+        const title =
+          x.names.find((n) => n.lang === "ru" && n.types.includes("label"))
+            ?.value ||
+          x.names.find((n) => n.types.includes("ror_display"))?.value;
+        const alias = x.names.find((n) =>
+          n.value.toLowerCase().includes(q.toLowerCase()),
+        )?.value;
+        return alias && title && !title.toLowerCase().includes(q.toLowerCase())
+          ? title + " (" + alias + ")"
+          : title;
+      })
+      .filter(Boolean);
+  }
+  if (mode === "find") {
+    const id = q.split(/[?#]/)[0].split("/").filter(Boolean).pop() || "";
+    if (/^A\d+$/i.test(id))
+      return [author(await alex("authors/" + id.toUpperCase(), {}))];
+    const params = /^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$/.test(id)
+      ? { filter: "orcid:" + id }
+      : { filter: "display_name.search:" + q.replace(/[,|:]/g, " ") };
+    return (await alex("authors", { ...params, per_page: 10 })).results.map(
+      author,
+    );
+  }
+  if (mode === "works" && /^A\d+$/i.test(q)) {
+    const stats = author(await alex("authors/" + q, {})),
+      papers = [];
+    let partial = false;
+    for (let page = 1; page <= 20; page++) {
+      let data;
+      try {
+        data = await alex("works", {
+          filter: "author.id:" + q,
+          select: "id,title",
+          per_page: 100,
+          page,
+        });
+      } catch (e) {
+        if (!papers.length) throw e;
+        partial = true;
+        break;
+      }
+      papers.push(...data.results.map((x) => x.title).filter(Boolean));
+      if (data.results.length < 100 || page * 100 >= data.meta.count) break;
+      if (page === 20) partial = true;
+    }
+    return { stats, papers, partial };
+  }
+  if (mode === "scholar") {
+    const id = googleScholarId(q);
+    if (!id) throw Error("Введите ссылку Google Scholar или ID");
+    const papers = [];
+    let m,
+      partial = false;
+    for (let offset = 0; offset < 2000; offset += 100) {
+      let html;
+      try {
+        html = await get(
+          "https://scholar.google.com/citations?user=" +
+            id +
+            "&hl=en&pagesize=100&cstart=" +
+            offset,
+          "Google Scholar",
+          true,
+        );
+      } catch (e) {
+        if (!m) throw e;
+        partial = true;
+        break;
+      }
+      if (!m) m = parseGoogleScholarMetrics(html);
+      const rows = [
+        ...html.matchAll(
+          /<a\b[^>]*class=["'][^"']*\bgsc_a_at\b[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi,
+        ),
+      ].map((x) => decodeHtml(x[1]));
+      if (offset && (!rows.length || rows.every((t) => papers.includes(t)))) {
+        partial = true;
+        break;
+      }
+      papers.push(...rows);
+      if (
+        rows.length < 100 ||
+        /disabled[^>]*id="gsc_bpf_more"|id="gsc_bpf_more"[^>]*disabled/i.test(
+          html,
+        )
+      )
+        break;
+      if (offset === 1900) partial = true;
+    }
+    return {
+      papers,
+      partial,
+      stats: {
+        name: m.name,
+        id,
+        source: "Google Scholar",
+        count: partial ? null : papers.length,
+        citations: m.citations[0],
+        h: m.hIndex[0],
+        i10: m.i10Index[0],
+        years: m.citationsByYear,
+        updated: m.updatedAt,
+      },
+    };
+  }
+  throw Error("Проверьте идентификатор автора");
+}
+module.exports = { profiles, decodeHtml };

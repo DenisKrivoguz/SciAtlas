@@ -1,0 +1,27 @@
+const { contextBridge, ipcRenderer } = require("electron");
+const bridge = { platform: process.platform };
+for (const channel of [
+  "version",
+  "checkUpdate",
+  "downloadUpdate",
+  "load",
+  "save",
+  "run",
+  "status",
+  "login",
+  "open",
+  "mail",
+  "cancel",
+  "orcid",
+  "profile",
+  "photo",
+  "eventFacts",
+  "refreshTrip",
+  "refreshEvents",
+  "theme",
+  "export",
+])
+  bridge[channel] = (...args) => ipcRenderer.invoke(channel, ...args);
+bridge.progress = (cb) =>
+  ipcRenderer.on("progress", (_, message) => cb(message));
+contextBridge.exposeInMainWorld("atlas", bridge);
