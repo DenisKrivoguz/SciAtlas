@@ -904,7 +904,15 @@ export function Manual({ close }: any) {
     </Modal>
   );
 }
-export function Detail({ item: x, close }: { item: Entry; close: () => void }) {
+export function Detail({
+  item: x,
+  close,
+  tripTab,
+}: {
+  item: Entry;
+  close: () => void;
+  tripTab?: boolean;
+}) {
   const { run, busy, toast } = useUI();
   React.useEffect(() => {
     if (x.group !== "events" || !x.source?.startsWith("https:")) return;
@@ -947,7 +955,9 @@ export function Detail({ item: x, close }: { item: Entry; close: () => void }) {
   const a = x.application,
     t = x.trip,
     fund = x.group === "funds";
-  const [tab, select] = useState(a && !t ? "Заявка" : "Условия");
+  const [tab, select] = useState(
+    tripTab && t ? "Поездка" : a && !t ? "Заявка" : "Условия",
+  );
   const [participate, join] = useState(false);
   const [p, set] = useState<any>({
     role: "Докладчик",
@@ -1986,11 +1996,20 @@ function HotelPhoto({ src }) {
   return img ? <img alt="" src={img} /> : null;
 }
 export function Trips() {
-  const { open } = useUI();
+  const { open, go } = useUI();
   const trips = db.entries.filter((x) => x.trip);
   const [selected, pick] = useState("");
   const x = trips.find((v) => v.id === selected) || trips[0];
-  if (!x) return <Empty icon={Plane} title="Нет запланированных поездок" />;
+  if (!x)
+    return (
+      <div className="stack">
+        <Empty icon={Plane} title="Нет запланированных поездок" />
+        <button className="primary mx-auto" onClick={() => go("events")}>
+          <Plane />
+          Выбрать конференцию для поездки
+        </button>
+      </div>
+    );
   return (
     <div className="stack">
       {trips.length > 1 && (

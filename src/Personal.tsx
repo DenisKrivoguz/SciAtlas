@@ -31,6 +31,31 @@ export const roles = [
 export function Settings({ compact = false }) {
   const { run, toast, busy, updates } = useUI(),
     [s, set] = useState<any>(null);
+  const mobile = api.platform === "android";
+  const [auth, setAuth] = useState(false),
+    [problem, problemSet] = useState("");
+  async function connect(action) {
+    setAuth(true);
+    problemSet("");
+    try {
+      await action();
+      if (
+        action === api.login &&
+        (await api.status()).login &&
+        !localStorage.getItem("usedPlan")
+      ) {
+        alert(
+          "Запросы к ChatGPT используют лимит вашего тарифа. Управлять расходом можно в настройках ChatGPT.",
+        );
+        localStorage.setItem("usedPlan", "1");
+      }
+    } catch (e) {
+      problemSet(fail(e));
+    } finally {
+      await refresh();
+      setAuth(false);
+    }
+  }
   const cfg = db.settings,
     update = (key, v) => patch({ settings: { ...db.settings, [key]: v } });
   const refresh = () => api.status().then(set);
@@ -50,8 +75,8 @@ export function Settings({ compact = false }) {
     <div className="stack">
       <div className="grid grid-cols-2 gap-3">
         {[
-          ["codex", "ChatGPT", "Codex", Cloud],
-          ["qwen", "Qwen", "Qwen3 4B", Cpu],
+          ["codex", "ChatGPT", mobile ? "Вход через браузер" : "Codex", Cloud],
+          ["qwen", "Qwen", mobile ? "Qwen3 1.7B" : "Qwen3 4B", Cpu],
         ].map(([k, title, hint, Icon]: any) => (
           <button
             key={k}
@@ -69,7 +94,50 @@ export function Settings({ compact = false }) {
         ))}
       </div>
 
-      {cfg.engine && s && (
+      {mobile && cfg.engine === "codex" && s && (
+        <>
+          <div className="row flex-wrap">
+            {s.login && <b>{s.email || "ChatGPT"} · тариф ChatGPT</b>}
+            {auth ? (
+              <button onClick={() => api.cancelLogin()}>Отменить вход</button>
+            ) : (
+              <>
+                <button
+                  className={s.login ? "" : "primary"}
+                  data-oai-siwc-button=""
+                  onClick={() => connect(api.login)}
+                >
+                  {s.login ? "Войти повторно" : "Продолжить с ChatGPT"}
+                </button>
+                {s.login && (
+                  <button onClick={() => connect(api.logout)}>Выйти</button>
+                )}
+              </>
+            )}
+          </div>
+          {s.login && s.models?.length > 0 && (
+            <Field
+              label="Модель ChatGPT"
+              value={s.selected}
+              options={s.models.map((m) => [m.id, m.title])}
+              on={(id) => connect(() => api.chooseModel(id))}
+            />
+          )}
+          <div className="row flex-wrap">
+            {!s.login && (
+              <small>
+                Для запросов разрешите SciAtlas использовать лимит тарифа
+                ChatGPT.
+              </small>
+            )}
+            <Link url="https://chatgpt.com/#settings/Usage">
+              Управление лимитом
+            </Link>
+          </div>
+          {problem && <div role="alert">{problem}</div>}
+        </>
+      )}
+      {cfg.engine && s && !(mobile && cfg.engine === "codex") && (
         <div className="row inset flex-wrap">
           <b>
             {cfg.engine === "qwen"
@@ -77,7 +145,11 @@ export function Settings({ compact = false }) {
                 ? "Qwen готова к работе"
                 : s.partial
                   ? "Загрузка приостановлена"
-                  : "Qwen3 4B"
+                  : mobile
+                    ? s.supported
+                      ? "Qwen3 1.7B"
+                      : "Требуется ARM64"
+                    : "Qwen3 4B"
               : s.login
                 ? "Вход через ChatGPT выполнен"
                 : s.codex
@@ -85,13 +157,17 @@ export function Settings({ compact = false }) {
                   : "Установите Codex"}
           </b>
           <div className="grow" />
-          {cfg.engine === "qwen" && !s.qwen && (
+          {cfg.engine === "qwen" && !s.qwen && (!mobile || s.supported) && (
             <button
               className="primary"
               disabled={!!busy}
               onClick={() => run("pull", { target: "qwen" }, refresh)}
             >
-              {s.partial ? "Продолжить загрузку" : "Скачать Qwen · 2,52 ГБ"}
+              {s.partial
+                ? "Продолжить загрузку"
+                : mobile
+                  ? "Скачать Qwen · 1,83 ГБ"
+                  : "Скачать Qwen · 2,52 ГБ"}
             </button>
           )}
           {cfg.engine === "codex" && !s.codex && (

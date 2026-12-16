@@ -218,7 +218,9 @@ function Composer() {
         </button>
         <small className="ml-auto">
           {db.settings.engine === "codex"
-            ? "ChatGPT"
+            ? api.platform === "android"
+              ? "Тариф ChatGPT"
+              : "ChatGPT"
             : db.settings.engine === "qwen"
               ? "Qwen"
               : ""}
@@ -290,7 +292,11 @@ function HomePage() {
           <div>
             <h3>От помощника</h3>
             {ready.slice(0, 4).map((x) => (
-              <button key={x.id} className="line" onClick={() => open(x.id)}>
+              <button
+                key={x.id}
+                className="line"
+                onClick={() => open(x.id, !!x.trip?.plan?.options?.length)}
+              >
                 <Check className="blue" />
                 <span>
                   {x.trip?.plan?.version === 2 && x.trip.plan.options.length
@@ -499,9 +505,12 @@ function App() {
   }, [data.settings.theme]);
   const [page, go] = useState("home"),
     [detail, show] = useState(""),
+    [showTrip, tripTab] = useState(false),
     [manual, create] = useState(false),
     [find, search] = useState(""),
-    [small, collapse] = useState(false),
+    [small, collapse] = useState(
+      api.platform === "android" && innerWidth < 990,
+    ),
     [busy, job] = useState(""),
     [msg, message] = useState(""),
     [status, info] = useState(""),
@@ -615,7 +624,8 @@ function App() {
     clearTimeout(timer.current);
     timer.current = setTimeout(() => message(""), 4500);
   }
-  function open(uid) {
+  function open(uid, route = false) {
+    tripTab(route === true);
     message("");
     change(uid, { read: true });
     show(uid);
@@ -728,6 +738,7 @@ function App() {
         className={"nav " + (page === k ? "active" : "")}
         onClick={() => {
           go(k);
+          if (api.platform === "android" && innerWidth < 990) collapse(true);
           search("");
         }}
         title={label}
@@ -751,7 +762,7 @@ function App() {
           <LoaderCircle className="animate-spin" />
           {status || busy}
           {busy === "Загрузка модели" && (
-            <progress max="100" value={status.match(/(\d+)%/)?.[1]} />
+            <progress max="100" value={status.match(/(\d+)\s*%/)?.[1]} />
           )}
           <button className="plain ml-auto" onClick={() => api.cancel()}>
             Отменить
@@ -798,6 +809,13 @@ function App() {
             {nav("settings")}
           </div>
         </nav>
+        {api.platform === "android" && !small && (
+          <button
+            className="dismissNav"
+            aria-label="Скрыть меню"
+            onClick={() => collapse(true)}
+          />
+        )}
         <main>
           <header>
             <button
@@ -873,7 +891,9 @@ function App() {
           {msg}
         </div>
       )}
-      {selected && <Detail item={selected} close={() => show("")} />}
+      {selected && (
+        <Detail tripTab={showTrip} item={selected} close={() => show("")} />
+      )}
       {manual && <Manual close={() => create(false)} />}
       {db.welcome && <Welcome />}
     </Context.Provider>

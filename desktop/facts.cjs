@@ -229,7 +229,7 @@ async function inspect(source, signal, html, existing = [], get = fetchPage) {
     seen.add(url);
     const p =
       html && url === source
-        ? { mime: "text/html", data: Buffer.from(html), src: url }
+        ? { mime: "text/html", data: html, src: url }
         : await get(
             url,
             AbortSignal.any([signal, AbortSignal.timeout(8500)]),

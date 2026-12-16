@@ -25,6 +25,7 @@ function segments(html) {
 }
 const { decodeHtml } = require("./profiles.cjs");
 const cities = {
+  барнаул: [197, "barnaul"],
   москва: [213, "moskva"],
   казань: [43, "kazan"],
   "санкт-петербург": [2, "sankt-peterburg"],
@@ -54,6 +55,14 @@ function city(str) {
     .toLowerCase()
     .split(/[,·]/)
     .map((s) => s.trim().replace(/^г\.\s*/, ""))
+    .map(
+      (s) =>
+        ({ moscow: "москва", "saint petersburg": "санкт-петербург" })[s] ||
+        Object.keys(cities).find(
+          (k) => cities[k][1].replaceAll("_", "-") === s,
+        ) ||
+        s,
+    )
     .find((s) => Object.hasOwn(cities, s));
   return name
     ? [cities[name][0], cities[name][1].replaceAll("_", "-"), name]

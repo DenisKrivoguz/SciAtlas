@@ -1,0 +1,109 @@
+// Leave room for the chat template in llama-android's single prompt batch.
+// Use bytes as an upper bound for byte-pair tokens, including non-Latin text.
+const size = (s) => new TextEncoder().encode(s).length;
+const limit = 1800;
+function fit(s, n) {
+  let out = "";
+  for (const ch of s) {
+    n -= size(ch);
+    if (n < 0) break;
+    out += ch;
+  }
+  return out;
+}
+function compact(prompt, { mode, input: i, job, batch = [] } = {}) {
+  if (size(prompt) <= limit) return prompt;
+  const source = (r) => [r.title, r.summary, r.text].filter(Boolean).join(" ");
+  const cite = batch.map((r) => r.url + " " + source(r)).join("\n");
+  const papers = (rows) => rows.map((p) => p.n + " " + p.title).join("\n");
+  const answer =
+    'Только JSON {"answer":"ответ","links":[{"title":"","url":""}]}. Не придумывай факты и ссылки. ';
+  let s;
+  switch (mode) {
+    case "tags":
+      s =
+        'Широкие научные направления с номерами работ. Только JSON {"tags":[{"label":"тема","papers":[1]}]}.\n' +
+        papers(i);
+      break;
+    case "search":
+      s =
+        "Извлеки только из материала. Даты YYYY-MM-DD. Нужны " +
+        ({
+          events: "научные мероприятия",
+          funds: "гранты, конкурсы",
+          mobility: "стажировки и лаборатории",
+        }[i.group] || i.group) +
+        " " +
+        job.code +
+        " " +
+        i.from +
+        " — " +
+        i.to +
+        '. Если нет совпадений, items пуст. Только JSON {"items":[{"title":"","countryCode":"","kind":"","city":"","host":"","start":"","end":"","deadline":"","fees":"","terms":"","evidence":"точная цитата"}]}.\n' +
+        source(batch[0]);
+      break;
+    case "translate":
+      s =
+        'Переведи название на русский и английский. Только JSON {"titleRu":"","titleEn":""}. ' +
+        i.title;
+      break;
+    case "chat":
+      if (size(i.q) > limit - size(answer) - 70)
+        throw Error("Сократите вопрос к Qwen");
+      s =
+        answer +
+        "Вопрос: " +
+        i.q +
+        "\n" +
+        (cite ||
+          i.history
+            .slice()
+            .reverse()
+            .map((pair) => pair.join("\n"))
+            .join("\n"));
+      break;
+    case "grant":
+      s =
+        answer +
+        "Предложи три темы заявки по работам автора с учётом условий конкурса. " +
+        fit(i.конкурс + " " + i.условия, 500) +
+        "\n" +
+        fit(papers(i.работы), 600) +
+        "\n" +
+        cite;
+      break;
+    case "trip":
+      s =
+        'Только подтверждённые тарифы на указанные даты, иначе options пуст. JSON {"options":[{"category":"Самолёт|Поезд|Отель","leg":"out|back|hotel","title":"","date":"","back":"","times":"","rub":0,"coach":"","quote":"цитата с ценой","url":""}]}.\n' +
+        JSON.stringify(i) +
+        "\n" +
+        cite;
+      break;
+    default:
+      s = prompt;
+  }
+  return fit(s, limit);
+}
+function attach(parsed, page) {
+  const text = [page.title, page.summary, page.text]
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+  return {
+    items: (Array.isArray(parsed.items) ? parsed.items : [])
+      .filter(
+        (x) =>
+          typeof x?.evidence === "string" &&
+          x.evidence.trim().length >= 6 &&
+          text.includes(x.evidence.trim().replace(/\s+/g, " ").toLowerCase()),
+      )
+      .map((x) => ({
+        ...x,
+        source: page.url,
+        sourceUrl: page.url,
+        apply: "",
+        applicationUrl: "",
+      })),
+  };
+}
+module.exports = { compact, attach };

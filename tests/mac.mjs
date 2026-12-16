@@ -326,13 +326,13 @@ try {
   await app.evaluate(({ ipcMain }) => {
     ipcMain.removeHandler("checkUpdate");
     ipcMain.handle("checkUpdate", () => ({
-      version: "0.6.1",
+      version: "0.7.1",
       size: 128000000,
     }));
   });
   await btn("Настройки");
   await btn("Проверить обновления");
-  await p.getByRole("button", { name: /Скачать 0.6.1/ }).waitFor();
+  await p.getByRole("button", { name: /Скачать 0.7.1/ }).waitFor();
   await p.getByText("Проверять GitHub раз в сутки").click();
   await snap("updates8");
   const about = p.getByRole("region", { name: "О приложении" });

@@ -1,7 +1,7 @@
 {
   "name": "sciatlas",
   "productName": "SciAtlas",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "author": "SciAtlas",
   "description": "Конференции, гранты и научные поездки",
   "private": true,

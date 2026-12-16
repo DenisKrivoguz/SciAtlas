@@ -1,33 +1,60 @@
 import { rolldown } from "rolldown";
-import { readFileSync, mkdirSync, copyFileSync } from "node:fs";
-const out = "release/android/assets";
+import {
+  readFileSync,
+  mkdirSync,
+  copyFileSync,
+  writeFileSync,
+  readdirSync,
+} from "node:fs";
+import { resolve } from "node:path";
+const out = process.argv[2];
+if (!out) throw Error("Missing APK assets folder");
 mkdirSync(out, { recursive: true });
-for (const f of ["index.html", "app.css"])
-  copyFileSync("android/" + f, out + "/" + f);
-copyFileSync("public/telegram.svg", out + "/telegram.svg");
-copyFileSync("public/sfedu.png", out + "/sfedu.png");
+for (const f of ["sfedu.png", "telegram.svg", "mark.png"])
+  copyFileSync("public/" + f, out + "/" + f);
+for (const f of readdirSync("android/notices"))
+  copyFileSync("android/notices/" + f, out + "/" + f + ".txt");
+const html = readFileSync("dist/index.html", "utf8");
+const js = html.match(/src="\.\/(assets\/[^"]+\.js)"/)[1],
+  css = html.match(/href="\.\/(assets\/[^"]+\.css)"/)[1];
+copyFileSync("dist/" + js, out + "/app.js");
+writeFileSync(
+  out + "/app.css",
+  readFileSync("dist/" + css, "utf8") +
+    "\n" +
+    readFileSync("android/app.css", "utf8"),
+);
+writeFileSync(
+  out + "/index.html",
+  html
+    .replace("connect-src 'none'", "connect-src 'self'")
+    .replace(js, "app.js")
+    .replace(css, "app.css")
+    .replace(
+      '<script type="module"',
+      '<script src="./bridge.js"></script><script type="module"',
+    ),
+);
 const version = JSON.parse(readFileSync("package.json", "utf8")).version;
 const build = await rolldown({
-  input: "android/App.tsx",
+  input: "android/bridge.js",
   platform: "browser",
-  transform: {
-    define: {
-      "process.env.NODE_ENV": '"production"',
-      __VERSION__: JSON.stringify(version),
-    },
-  },
+  transform: { define: { __VERSION__: JSON.stringify(version) } },
   plugins: [
     {
-      name: "catalog-only",
+      name: "android-services",
       resolveId(id) {
-        if (["node:child_process", "node:fs", "./photo.cjs"].includes(id))
-          return "\0no-node";
+        if (["./provider.cjs", "./runtime.cjs", "./photo.cjs"].includes(id))
+          return resolve("android/native.js");
+        if (["node:child_process", "node:fs"].includes(id))
+          return "\0optional-pdftotext";
       },
       load(id) {
-        if (id === "\0no-node") return "module.exports={existsSync:()=>false}";
+        if (id === "\0optional-pdftotext")
+          return "module.exports={existsSync:()=>false}";
       },
     },
   ],
 });
-await build.write({ file: out + "/app.js", format: "iife", minify: true });
+await build.write({ file: out + "/bridge.js", format: "iife", minify: true });
 await build.close();
