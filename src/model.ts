@@ -1,4 +1,4 @@
-import { relevant } from "../desktop/topicMatch.cjs";
+import { affinity, relevant } from "../desktop/topicMatch.cjs";
 import { topics } from "./topics";
 import { useSyncExternalStore } from "react";
 export const api = (window as any).atlas;
@@ -44,6 +44,10 @@ export type Entry = {
   status?: string;
   dates?: { date: string; label: string }[];
   references?: { url: string; title: string }[];
+  location?: string;
+  submission?: string;
+  matchedTopics?: string[];
+  changed?: boolean;
   originalTitle?: string;
   titleRu?: string;
   titleEn?: string;
@@ -170,8 +174,27 @@ export function addResults(group: Kind, items: any[], criteria: any) {
         y.group === group &&
         (!y.countryCode || !x.countryCode || y.countryCode === x.countryCode) &&
         (same(y) ||
-          (group === "events" && !!x.source && y.source === x.source)) &&
-        (y.start || y.deadline || "") === (x.start || x.deadline || ""),
+          (group === "events" &&
+            !!x.source &&
+            y.source === x.source &&
+            !!x.city &&
+            x.city === y.city &&
+            !!x.host &&
+            x.host === y.host &&
+            key(x).slice(0, 12) === key(y).slice(0, 12))) &&
+        ((y.start || y.deadline || "") === (x.start || x.deadline || "") ||
+          (same(y) &&
+            !!x.source &&
+            x.source === y.source &&
+            Math.abs(
+              Date.parse(y.start || y.deadline) -
+                Date.parse(x.start || x.deadline),
+            ) <
+              92 * 86400000 &&
+            (group !== "funds" ||
+              x.references?.some((r) =>
+                y.references?.some((t) => t.url === r.url),
+              )))),
     );
     const entry = {
       ...(i < 0 ? { id: id(), read: false } : list[i]),
@@ -188,6 +211,14 @@ export function addResults(group: Kind, items: any[], criteria: any) {
           entry[k] = list[i][k];
     if (i >= 0) {
       const previous = list[i];
+      if (
+        ["start", "deadline", "fees", "venue", "abstractDue", "paperDue"].some(
+          (k) => previous[k] && entry[k] && previous[k] !== entry[k],
+        )
+      ) {
+        entry.changed = true;
+        entry.read = false;
+      }
       entry.dates = [
         ...new Map(
           [...(previous.dates || []), ...(entry.dates || [])].map((d) => [
@@ -241,7 +272,12 @@ export const currentEventTopics = () =>
     ? db.criteria.events.topics || []
     : allTags();
 export const eventIsVisible = (x: Entry, tags: string[]) =>
-  x.group !== "events" || relevant(x, tags);
+  x.group !== "events" ||
+  affinity(
+    x,
+    tags,
+    db.criteria.events?.focus?.filter((t) => tags.includes(t)),
+  ).tier === "matching";
 export function mergeTitles(list: string[]) {
   const unique = new Map(db.papers.map((v) => [v.trim().toLowerCase(), v]));
   for (const row of list) {

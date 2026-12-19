@@ -45,6 +45,26 @@ function windows(input) {
   }));
 }
 const localDate = (d) => d?.split("-").reverse().join(".") || "";
+function annualJobs(input) {
+  const grouped = new Map();
+  for (const job of plan(input)) {
+    const yr = Number(job.from?.slice(0, 4)),
+      end = Number(job.to?.slice(0, 4));
+    if (!yr || !end) return plan(input);
+    for (let year = yr; year <= end; year++) {
+      const k = job.code + year;
+      if (!grouped.has(k))
+        grouped.set(k, {
+          ...job,
+          from: input.from > year + "-01-01" ? input.from : year + "-01-01",
+          to: input.to < year + "-12-31" ? input.to : year + "-12-31",
+          name: job.country + " · " + year,
+          urls: [],
+        });
+    }
+  }
+  return [...grouped.values()];
+}
 const groups = {
   funds: [
     ...grantSources.map((g) => [
@@ -108,7 +128,7 @@ function plan(input) {
       ID: "itb.ac.id, ugm.ac.id, BRIN",
       CN: "NSFC, CAS, universities, Wuhan University, Tsinghua, 中国科学院, 学术会议",
       VN: "NAFOSTED, VAST, университеты Вьетнама",
-      AM: "ЕГУ, НАН Армении",
+      AM: "университеты и институты НАН Армении",
       KG: "ЦАИИЗ",
       MN: "Академия наук Монголии",
     };
@@ -176,6 +196,8 @@ function plan(input) {
       country,
     }));
   });
+  if (input.group === "funds")
+    list.sort((a, b) => Number(b.name === "РНФ") - Number(a.name === "РНФ"));
   return input.group === "events"
     ? list.sort((a, b) => (a.from || "").localeCompare(b.from || ""))
     : list;
@@ -210,7 +232,14 @@ async function rss(query, signal) {
         summary: field("description").slice(0, 460),
       };
     })
-    .filter((x) => x.url && x.title);
+    .filter(
+      (x) =>
+        x.url &&
+        x.title &&
+        !/(^|\.)(bing\.com|alice\.yandex\.ru|alisa\.yandex\.ru|google\.com|ya\.ru)$/i.test(
+          new URL(x.url).hostname,
+        ),
+    );
 }
 function direct(url, html) {
   const rows = [];
@@ -281,6 +310,39 @@ async function retrieve(job, input, signal) {
         (d) => "site:" + d + " конкурс прием заявок " + (input.region || ""),
       ),
     );
+  if (input.group === "funds") {
+    const local = {
+      CN: ["site:nsfc.gov.cn 国际合作 项目指南", "site:cas.cn 项目申报"],
+      VN: [
+        "site:nafosted.gov.vn thông báo tài trợ",
+        "site:vast.gov.vn hợp tác quốc tế",
+      ],
+      AM: ["site:hesc.am գիտական մրցույթ"],
+      KZ: ["site:gov.kz грантовое финансирование научных исследований"],
+      IN: ["site:anrfonline.in call for proposals"],
+      UZ: ["site:gov.uz ilmiy loyihalar tanlovi"],
+    };
+    const yr = input.to?.slice(0, 4) || "";
+    if (job.code === "RU") {
+      if (job.name === "Региональные программы")
+        queries.splice(
+          0,
+          queries.length,
+          ...[
+            "конкурс грантов научные исследования",
+            "министерство науки региональная поддержка ученых",
+          ].map((t) => [input.region, t, yr].filter(Boolean).join(" ")),
+        );
+      else queries.splice(0, 2);
+    } else
+      queries.unshift(
+        ...(
+          local[job.code] || [
+            "research grants call for proposals " + job.country,
+          ]
+        ).map((q) => q + " " + yr),
+      );
+  }
   const sources = job.urls.map((u) =>
     u === rnf && input.from < new Date().toLocaleDateString("sv-SE")
       ? "https://rscf.ru/contests/"
@@ -308,6 +370,7 @@ async function retrieve(job, input, signal) {
       ...require("./discover.cjs").queries(job, input),
     );
   const results = await Promise.allSettled([
+    ...require("./discover.cjs").directories(job, input, page, signal),
     ...sources.map(async (u) => direct(u, await page(u, signal))),
     ...queries.map((q) => rss(q, signal)),
   ]);
@@ -324,9 +387,13 @@ async function retrieve(job, input, signal) {
           .map((w) => w.slice(0, 6)),
       )
       .filter((w) => w.length >= 3);
+  const localTerms = (input.topics || [])
+    .map((t) => require("./topicMatch.cjs").nativeTopic(t, job.code))
+    .filter(Boolean);
   const score = (r) =>
-    words.filter((w) => (r.title + " " + r.summary).toLowerCase().includes(w))
-      .length;
+    [...words, ...localTerms].filter((w) =>
+      (r.title + " " + r.summary).toLowerCase().includes(w),
+    ).length;
   const buckets = results.map((r) =>
     r.status === "fulfilled" ? r.value.sort((a, b) => score(b) - score(a)) : [],
   );
@@ -625,9 +692,12 @@ async function supplements(input, signal, emit = () => {}, missed = []) {
       direct,
       emit,
       missed,
+      require("./facts.cjs").inspect,
     );
   if (input.group !== "events" || !input.countries?.length) return [];
-  const jobs = plan({ ...input, countries: ["RU"] });
+  const jobs = input.countries.includes("RU")
+    ? plan({ ...input, countries: ["RU"] })
+    : [];
   const acc = [];
   const accept = (rows) => {
     if (signal.aborted) return;
@@ -691,6 +761,7 @@ async function supplements(input, signal, emit = () => {}, missed = []) {
 module.exports = {
   rss,
   plan,
+  annualJobs,
   retrieve,
   direct,
   eligible,

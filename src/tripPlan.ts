@@ -43,6 +43,7 @@ export function params(t) {
     hotel: t.hotel !== false,
     direct: !!t.direct,
     bag: !!t.bag,
+    ...(t.location && t.hotel !== false ? { location: t.location } : {}),
   };
   return f.plane && f.train && !f.direct
     ? {

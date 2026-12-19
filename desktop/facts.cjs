@@ -121,15 +121,27 @@ function facts(raw) {
         );
     }
   }
+  const extra = submission(s);
+  const range = s.match(
+    /\b(\d{1,2})\s*[-–—]\s*(\d{1,2})\s+([a-z]+),?\s+(20\d\d)\b/i,
+  );
+  if (range) {
+    const times = range
+      .slice(1, 3)
+      .map((n) => Date.parse(n + " " + range[3] + " " + range[4] + " UTC"));
+    if (times.every(Number.isFinite) && times[0] <= times[1])
+      extra.range = times.map((n) => new Date(n).toISOString().slice(0, 10));
+  }
   const languages = s.match(
     /(?:официальные|рабочие) языки(?: конференции)?\s*[:–—-]\s*([^.;]{2,75})/i,
   )?.[1];
   return {
-    dates: deadlines(s),
+    ...extra,
+    dates: mergeDates(deadlines(s), extra.dates),
     attendance,
     fees: price.length ? price.join("\n") : free ? "Бесплатно" : "",
     indexing: unique(indexing).join("\n"),
-    languages,
+    languages: languages || extra.languages,
   };
 }
 const materials = (html, base) => {
@@ -139,11 +151,13 @@ const materials = (html, base) => {
   )) {
     const label = decodeHtml(text) || href.split("/").pop();
     const title =
-      /информационн.{0,10}письм|инф[.о]*[-_ ]?письм|info[-_ ]?letter|first announcement|call for papers|circular/i.test(
+      /информационн.{0,10}письм|инф[.о]*[-_ ]?письм|info[-_ ]?letter|first announcement|call for papers|circular|征文通知|会议通知|thông báo hội thảo|thư mời|գիտաժողովի հրավեր/i.test(
         label,
       )
         ? "Информационное письмо"
-        : /требован.{0,20}(?:тезис|оформлен)|памятка участника/i.test(label)
+        : /требован.{0,20}(?:тезис|оформлен)|памятка участника|participation formats|submission guidelines|important dates|submission deadlines|投稿须知|重要日期|hạn nộp/i.test(
+              label,
+            )
           ? label
           : /сайт (?:научной |международной )?(?:конференции|конгресса|симпозиума|форума)|conference (?:web)?site|официальный сайт мероприятия|страница события|event website|conference homepage|сайт мероприятия/i.test(
                 label,
@@ -217,7 +231,7 @@ async function inspect(source, signal, html, existing = [], get = fetchPage) {
       result.references.push({ title: r.title, url: r.url });
       if (
         depth <= 2 &&
-        /письмо|тарифы|сайт конференции|публикации|call for papers/i.test(
+        /письмо|тарифы|требован.{0,20}(?:тезис|оформлен)|памятка участника|participation formats|submission|important dates|投稿须知|重要日期|hạn nộp|сайт конференции|публикации|call for papers/i.test(
           r.title,
         )
       )
@@ -240,6 +254,27 @@ async function inspect(source, signal, html, existing = [], get = fetchPage) {
     if (p.mime === "application/pdf") body = await pdf(p.data, signal);
     if (p.mime === "text/html") {
       const page = p.data.toString();
+      if (!depth)
+        for (const [, body] of page.matchAll(
+          /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]+?)<\/script>/gi,
+        )) {
+          try {
+            const schema = JSON.parse(body);
+            const events = [schema]
+              .flatMap((o) => o?.["@graph"] || o)
+              .filter((x) => /Event$/.test(x?.["@type"]));
+            if (events.length !== 1) continue;
+            const place = events[0].location,
+              geo = place?.geo;
+            if (
+              geo &&
+              require("./places.cjs").point([geo.latitude, geo.longitude])
+            )
+              result.location = [geo.latitude, geo.longitude].join(", ");
+            if (typeof place?.name === "string")
+              result.venue = place.name.slice(0, 200);
+          } catch {}
+        }
       if (depth < 2) enqueue(materials(page, p.src), depth + 1);
       body = decodeHtml(page)
         .split("О мероприятии")
@@ -263,7 +298,11 @@ async function inspect(source, signal, html, existing = [], get = fetchPage) {
     );
   }
   docs.sort((a, b) => a.depth - b.depth || a.url.localeCompare(b.url));
-  for (const doc of docs) combine(result, facts(doc.body));
+  for (const doc of docs) {
+    const found = facts(doc.body);
+    result.dates = mergeDates(result.dates, found.dates);
+    combine(result, found);
+  }
   result.references = result.references.slice(0, 12);
   return { ...result, docs };
 }
@@ -287,14 +326,28 @@ async function enrich(rows, signal, notify = () => {}) {
       while (queue.length && !signal.aborted) {
         const r = queue.shift(),
           f = await inspect(r.source, signal, undefined, r.references);
-        for (const k of ["fees", "languages", "indexing", "attendance"])
+        for (const k of [
+          "fees",
+          "languages",
+          "indexing",
+          "attendance",
+          "submission",
+          "venue",
+          "location",
+          "email",
+        ])
           if (
             f[k] &&
             (!r[k] ||
               (k === "fees" && f[k].includes("·") && !r[k].includes("·")))
           )
             r[k] = f[k];
-        if (f.dates?.length) r.dates = mergeDates(r.dates, f.dates);
+        if (f.range && f.range[0] === r.start && !r.end) r.end = f.range[1];
+        if (f.dates?.length) {
+          r.dates = mergeDates(r.dates, f.dates);
+          r.abstractDue ||= f.dates.find((d) => d.label === "Аннотация")?.date;
+          r.deadline ||= r.abstractDue;
+        }
         r.references = [
           ...new Map(
             [...(r.references || []), ...f.references].map((l) => [l.url, l]),
@@ -311,3 +364,90 @@ function mergeDates(a = [], b = []) {
   ];
 }
 module.exports = { mergeDates, facts, materials, inspect, excerpt, enrich };
+
+function submission(s) {
+  const dates = [];
+  const add = (label, date) => {
+    if (
+      date &&
+      Number.isFinite(Date.parse(date)) &&
+      new Date(date).toISOString().startsWith(date)
+    )
+      dates.push({ label, date });
+  };
+  const parts = s.split(/(?<=[.!?。])\s+|[;；。]/u);
+  let words = "",
+    email = "",
+    languages = "";
+  for (const sentence of parts) {
+    if (
+      /(?:language|abstracts?|presentations?).{0,55}\bEnglish\b/i.test(sentence)
+    )
+      languages = "Английский";
+    const label = /abstract|аннотаци|摘要|tóm tắt/i.test(sentence)
+      ? "Аннотация"
+      : /full paper|полных статей|全文|toàn văn/i.test(sentence)
+        ? "Полная статья"
+        : /registration deadline|регистраци[яи] до|报名截止|hạn đăng ký/i.test(
+              sentence,
+            )
+          ? "Регистрация"
+          : "";
+    if (!label) continue;
+    if (label === "Аннотация") {
+      const w = sentence.match(
+        /(?:approximately |about |up to |не более |около )?\d{2,4}\s*(?:words?|слов|字|từ)/i,
+      )?.[0];
+      if (w)
+        words = w
+          .replace(/approximately |about /i, "около ")
+          .replace(/up to /i, "до ")
+          .replace(/words?/i, "слов");
+    }
+    if (!/deadline|submit|\bby\b|до |при[её]м|截止|hạn/i.test(sentence))
+      continue;
+    const contact = sentence.match(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/i)?.[0];
+    if (contact && !email) email = contact;
+    const m = sentence.match(
+      /(?:\bby\b|deadline|until|before|due|до|срок подачи)\s*[:–—-]?\s*(?:(\d{1,2})\s+([a-zа-яё]+)|([a-z]+)\s+(\d{1,2})),?\s+(20\d\d)/i,
+    );
+    if (m) {
+      const month = (m[2] || m[3]).toLowerCase();
+      const ix =
+        "января февраля марта апреля мая июня июля августа сентября октября ноября декабря"
+          .split(" ")
+          .indexOf(month);
+      const d = Date.parse(
+        [
+          m[1] || m[4],
+          ix >= 0
+            ? "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")[ix]
+            : month,
+          m[5],
+          "UTC",
+        ].join(" "),
+      );
+      if (
+        Number.isFinite(d) &&
+        new Date(d).getUTCDate() === Number(m[1] || m[4])
+      )
+        add(label, new Date(d).toISOString().slice(0, 10));
+    }
+    const cn = sentence.match(/截止.{0,9}(20\d\d)年(\d{1,2})月(\d{1,2})日/);
+    const vn = sentence.match(/hạn.{0,40}?(\d{1,2})\/(\d{1,2})\/(20\d\d)/i);
+    if (cn || vn)
+      add(
+        label,
+        [
+          cn?.[1] || vn[3],
+          (cn?.[2] || vn[2]).padStart(2, "0"),
+          (cn?.[3] || vn[1]).padStart(2, "0"),
+        ].join("-"),
+      );
+  }
+  const out = { dates };
+  if (words) out.submission = "Аннотация · " + words;
+  if (email) out.email = email;
+  if (languages) out.languages = languages;
+  return out;
+}

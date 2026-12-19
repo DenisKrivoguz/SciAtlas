@@ -126,7 +126,10 @@ app.whenReady().then(() => {
     try {
       const search = require("./search.cjs"),
         { adapt } = require("./adapter.cjs");
-      const criteria = { ...input, group: "events", region: "", extra: "" };
+      const criteria =
+        input.group === "funds"
+          ? input
+          : { ...input, group: "events", region: "", extra: "" };
       const rows = await search.supplements(
         criteria,
         AbortSignal.timeout(110000),
@@ -134,7 +137,8 @@ app.whenReady().then(() => {
       const events = engine.clean({
         items: adapt({ items: rows }, criteria, { code: "RU" }),
       });
-      await require("./facts.cjs").enrich(events, AbortSignal.timeout(45000));
+      if (criteria.group === "events")
+        await require("./facts.cjs").enrich(events, AbortSignal.timeout(45000));
       return events;
     } finally {
       checking = false;

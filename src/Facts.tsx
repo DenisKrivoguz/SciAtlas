@@ -521,7 +521,7 @@ function EventFacts({ x }: { x: Entry }) {
         )}
         {(notes || refs.length > 0) && (
           <div>
-            <span>Материалы</span>
+            <span>Подробнее</span>
             <div className="eventResources">
               {notes && (
                 <>

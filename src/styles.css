@@ -1,5 +1,30 @@
 @import "tailwindcss" source(none);
+@import "@fontsource-variable/inter";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
 @source "./*.tsx";
+@source "./components/ui";
+@theme inline {
+  --font-sans: "Inter Variable", system-ui, sans-serif;
+  --color-background: var(--paper);
+  --color-foreground: var(--fg);
+  --color-primary: var(--blue);
+  --color-primary-foreground: var(--paper);
+  --color-secondary: var(--fill);
+  --color-secondary-foreground: var(--fg);
+  --color-muted: var(--fill);
+  --color-muted-foreground: var(--sub);
+  --color-border: var(--rule);
+  --color-input: var(--rule);
+  --color-accent: var(--active);
+  --color-accent-foreground: var(--fg);
+  --color-ring: var(--blue);
+  --color-destructive: var(--danger);
+}
+:root {
+  --danger: #bf403c;
+  --radius: 0.625rem;
+}
 :root {
   color-scheme: light dark;
   --paper: #fff;
@@ -14,7 +39,8 @@
   --shadow: 0 0 0 0.5px #0002, 0 1px 3px #0001;
   --ease: 150ms ease;
   font:
-    13px/1.43 -apple-system,
+    13px/1.43 "Inter Variable",
+    -apple-system,
     BlinkMacSystemFont,
     "SF Pro Text",
     sans-serif;
@@ -203,7 +229,7 @@ a {
     transform var(--ease);
   font-size: 13px;
 }
-button {
+button:where(:not([data-slot])) {
   background: var(--paper);
   justify-content: center;
   box-shadow: var(--shadow);
@@ -213,7 +239,7 @@ button {
   line-height: 1.35;
   user-select: none;
 }
-button:hover {
+button:where(:not([data-slot])):hover {
   background: var(--fill);
 }
 button:active {
@@ -231,7 +257,7 @@ summary:focus-visible {
 }
 .primary {
   color: white;
-  background: #0876e6;
+  background: #3a56bc;
   font-weight: 550;
   box-shadow: 0 1px 2px #0555ad28;
 }
@@ -313,7 +339,7 @@ a {
 }
 .filter kbd {
   font:
-    11px -apple-system,
+    11px "Inter Variable", -apple-system,
     sans-serif;
 }
 .filter input,
@@ -1980,4 +2006,366 @@ progress {
   color: var(--blue);
   font-size: 13px;
   font-weight: 550;
+}
+
+/* Search, event sheet and submission */
+:root {
+  --action-ink: #fff;
+  --color-primary-foreground: var(--action-ink);
+}
+:root[data-appearance="dark"] {
+  --action-ink: #10243a;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-appearance="light"]) {
+    --action-ink: #10243a;
+  }
+}
+button[data-slot] {
+  cursor: pointer;
+  min-height: 32px;
+  line-height: 1.35;
+}
+[data-slot="toggle-group-item"][data-state="on"] {
+  background: var(--active);
+  color: var(--fg);
+}
+.filterTop,
+.filterBottom,
+.tripJourney,
+.matchLine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.filterTop {
+  justify-content: space-between;
+  font-size: 15px;
+}
+.filterBottom {
+  position: sticky;
+  bottom: -14px;
+  padding: 10px 0;
+  background: var(--paper);
+  justify-content: flex-end;
+}
+.searchFilters [data-slot="toggle-group"] {
+  margin-top: 8px;
+  max-width: 100%;
+}
+.searchFilters [data-slot="toggle-group-item"] {
+  white-space: normal;
+  max-width: 100%;
+  height: auto;
+  overflow-wrap: anywhere;
+}
+.eventViews {
+  background: var(--fill);
+  padding: 3px;
+  max-width: 100%;
+}
+.eventViews [data-state="on"] {
+  background: var(--paper);
+  box-shadow: var(--shadow);
+}
+.resultHeading:has(.eventViews) {
+  gap: 10px;
+  padding-block: 4px;
+  flex-wrap: wrap;
+}
+.resultHeading .agencySelect:last-child {
+  margin-left: auto;
+}
+.matchLine > span:first-child,
+.guide p {
+  color: var(--sub);
+  font-size: 13px;
+}
+.sheet:has(.eventInfo) > .row:first-child h2 {
+  display: block;
+  overflow: visible;
+  font-size: 18px;
+  line-height: 1.3;
+}
+.guide {
+  background: var(--fill);
+  padding: 12px 14px;
+  border-radius: 10px;
+  display: grid;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.guide a,
+.hotelProviders a {
+  color: var(--blue);
+}
+.tripJourney {
+  font-size: 16px;
+  letter-spacing: -0.02em;
+}
+.tripJourney svg,
+.eventHead svg {
+  color: var(--blue);
+}
+.sheet .decisionBar {
+  border-top: 1px solid var(--rule);
+  padding-top: 12px;
+  gap: 10px;
+}
+.sheet .decisionBar button {
+  min-height: 36px;
+}
+.sheet .decisionBar button:first-child {
+  padding-inline: 16px;
+}
+.sheet [data-slot="field"] {
+  min-width: 0;
+}
+.sheet [data-slot="field"] select {
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+
+/* The shell owns the drawer. Menu spacing follows the radix-nova sidebar. */
+.frame nav {
+  padding-inline: 8px;
+  gap: 6px;
+}
+nav
+  :is(
+    [data-sidebar="header"],
+    [data-sidebar="footer"],
+    [data-sidebar="group"]
+  ) {
+  padding: 0;
+  gap: 5px;
+  flex-shrink: 0;
+}
+nav .links {
+  gap: 12px;
+  padding-block: 4px 12px;
+}
+nav .bottom {
+  padding-top: 6px;
+}
+nav button.nav,
+nav .workspaceName {
+  min-height: 33px;
+  padding: 5px 9px;
+  gap: 9px;
+  font-size: 13px;
+  font-weight: 450;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  box-shadow: none;
+  background: none;
+  border: none;
+  color: var(--fg);
+  border-radius: 7px;
+  transition: background 0.12s;
+}
+nav button.nav:is(:hover, .active),
+nav .workspaceName:hover {
+  background: var(--hover);
+}
+nav button.nav.active {
+  background: var(--active);
+  font-weight: 550;
+}
+nav .nav svg,
+.bottom .nav:not(.active) svg {
+  color: currentColor;
+  opacity: 0.92;
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.75;
+}
+nav .nav small {
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+}
+nav .shortcut span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+nav [data-sidebar="group-label"],
+nav .navLabel {
+  color: var(--sub);
+  font-size: 12px;
+  font-weight: 500;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 9px;
+  justify-content: flex-start;
+  background: none;
+  box-shadow: none;
+}
+nav .navLabel svg {
+  width: 13px;
+  height: 13px;
+  transition: transform 0.15s;
+}
+nav .navLabel[data-state="closed"] svg {
+  transform: rotate(-90deg);
+}
+nav .workspaceName {
+  width: 100%;
+  font-size: 15px;
+  font-weight: 625;
+  min-height: 38px;
+  letter-spacing: -0.035em;
+  padding-left: 6px;
+}
+nav .workspaceName svg {
+  color: var(--sub);
+}
+.workspaceMenu {
+  min-width: 208px;
+  max-width: min(86vw, 305px);
+  padding: 5px;
+  background: var(--paper);
+  color: var(--fg);
+  box-shadow:
+    0 5px 20px #0001,
+    0 0 0 1px var(--rule);
+  border-radius: 10px;
+  z-index: 60;
+  font-size: 14px;
+}
+.workspaceMenu [role="menuitem"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  outline: none;
+  border-radius: 6px;
+  min-height: 38px;
+  padding: 0 9px;
+}
+.workspaceMenu [role="menuitem"][data-highlighted] {
+  background: var(--active);
+}
+.workspaceMenu > div:first-child {
+  font-weight: 550;
+  overflow-wrap: anywhere;
+  padding: 8px 9px;
+  border-bottom: 1px solid var(--rule);
+}
+.mini nav .workspaceName :is(span, svg) {
+  display: none;
+}
+.mini nav :is(.workspaceName, .nav) {
+  justify-content: center;
+  padding-inline: 0;
+  max-width: 40px;
+  margin-inline: auto;
+}
+.month {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  font-variant-numeric: tabular-nums;
+}
+.calendar .month button {
+  display: grid;
+  place-items: center;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
+  padding: 0;
+  line-height: 1;
+  min-width: 0;
+  max-width: 100%;
+  box-shadow: none;
+  font-weight: 450;
+  border-radius: 7px;
+  font-size: 13px;
+}
+.calendar .month button.chosen {
+  box-shadow: inset 0 0 0 1px var(--blue);
+}
+.calendar .month button.today {
+  background: var(--fg);
+  color: var(--paper);
+}
+.month .event:after {
+  left: 50%;
+  transform: translateX(-50%);
+}
+.calendar .row {
+  gap: 3px;
+}
+.calendar .row h3 {
+  white-space: nowrap;
+  font-size: 14px;
+}
+.calendar .row button {
+  padding: 0;
+  min-width: 29px;
+  min-height: 29px;
+}
+.overviewmain {
+  gap: 20px;
+}
+.overviewmain h1 {
+  font-size: 23px;
+  font-weight: 625;
+}
+.quick {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding-block: 3px;
+  border-block: 1px solid var(--rule);
+}
+.quick .line {
+  border: 0;
+  gap: 10px;
+  border-radius: 7px;
+  padding: 10px 6px;
+}
+.quick .line b {
+  font-weight: 500;
+}
+.quick .total {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.quick .symbol {
+  background: none;
+  width: 22px;
+  height: 22px;
+}
+.quick .symbol svg {
+  width: 18px;
+  height: 18px;
+}
+
+.updateLine {
+  margin-bottom: 18px;
+  border-block: 1px solid var(--rule);
+  padding: 5px 0;
+  font-size: 13px;
+}
+.updateLine .row {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.updateLine .row > svg {
+  color: var(--blue);
+}
+.updateLine button {
+  min-height: 36px;
+}
+.hasRelease {
+  position: relative;
+}
+.mini .hasRelease:after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--blue);
+  box-shadow: 0 0 0 2px var(--paper);
 }

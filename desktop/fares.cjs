@@ -1,5 +1,7 @@
 const { decodeHtml } = require("./profiles.cjs");
 const codes = {
+  10262: "evn",
+  56: "cek",
   213: "mow",
   43: "kzn",
   2: "led",
@@ -135,6 +137,7 @@ async function priceRows(rows, mode, from, to, date, get, bag) {
         });
     return rows;
   }
+  if (!x || !y) return rows;
   const base = "https://www.ufs-online.ru/kupit-zhd-bilety/" + x + "/" + y;
   const dated = base + "?date=" + date.split("-").reverse().join(".");
   const current = Date.parse(date) - Date.parse(today) < 90 * 86400000;

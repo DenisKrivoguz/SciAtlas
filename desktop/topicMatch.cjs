@@ -89,3 +89,170 @@ function relevant(row, tags) {
   return !tags?.length || matchEventTopics(row, tags).length > 0;
 }
 module.exports = { vocabulary, matchEventTopics, relevant };
+
+// Indexed by the same labels as the profile. Matching and search use one lexicon.
+const localTerms = {
+  CN: [
+    "地理信息系统",
+    "遥感",
+    "人工智能",
+    "水文",
+    "景观",
+    "土地覆盖",
+    "土壤",
+    "城市",
+    "气候",
+    "农学",
+    "数字孪生",
+    "生态",
+    "地质",
+    "地理",
+    "生物学",
+    "医学",
+    "化学",
+    "经济",
+    "物理",
+    "数学",
+    "教育",
+  ],
+  VN: [
+    "hệ thống thông tin địa lý",
+    "viễn thám",
+    "trí tuệ nhân tạo",
+    "thủy văn",
+    "cảnh quan",
+    "lớp phủ đất",
+    "thổ nhưỡng",
+    "đô thị",
+    "khí hậu",
+    "nông học",
+    "bản sao số",
+    "sinh thái",
+    "địa chất",
+    "địa lý",
+    "sinh học",
+    "y học",
+    "hóa học",
+    "kinh tế",
+    "vật lý",
+    "toán học",
+    "giáo dục",
+  ],
+  AM: [
+    "աշխարհագրական տեղեկատվական համակարգեր",
+    "հեռազննում",
+    "արհեստական բանականություն",
+    "ջրաբան",
+    "լանդշաֆտ",
+    "հողածածկ",
+    "հողագիտ",
+    "քաղաքային",
+    "կլիմա",
+  ],
+  KZ: [
+    "геоақпарат",
+    "қашықтықтан зондтау",
+    "жасанды интеллект",
+    "гидрология",
+    "ландшафт",
+    "жер жамылғысы",
+    "топырақ",
+    "қалалық",
+    "климат",
+  ],
+  UZ: [
+    "geoinformatika",
+    "masofadan zondlash",
+    "sun’iy intellekt",
+    "gidrologiya",
+    "landshaft",
+    "yer qoplami",
+    "tuproq",
+    "shahar",
+    "iqlim",
+  ],
+};
+// Fixed positions for the translations above, independent of vocabulary order.
+const labels = [
+  "ГИС",
+  "ДЗЗ",
+  "Искусственный интеллект",
+  "Гидрология",
+  "Ландшафтоведение",
+  "Земной покров",
+  "Почвоведение",
+  "Урбанистика",
+  "Климатология",
+  "Агрономия",
+  "Цифровые двойники",
+  "Экология",
+  "Геология",
+  "География",
+  "Биология",
+  "Медицина",
+  "Химия",
+  "Экономика",
+  "Физика",
+  "Математика",
+  "Педагогика",
+];
+function nativeTopic(tag, code) {
+  const i = labels.findIndex((l) => key(l) === key(tag));
+  return localTerms[code]?.[i] || "";
+}
+for (const [i, label] of labels.entries()) {
+  const re = vocabulary.get(label);
+  const terms = Object.values(localTerms)
+    .map((x) => x[i])
+    .filter(Boolean);
+  if (label === "Урбанистика")
+    terms.push(
+      "города и кризис",
+      "городск\\S* трансформац",
+      "cities and cris",
+      "city planning",
+    );
+  const expanded = new RegExp([re.source, ...terms].join("|"), "iu");
+  vocabulary.set(label, expanded);
+  patterns.set(key(label), expanded);
+}
+const secondary = [
+  "ГИС",
+  "ДЗЗ",
+  "Искусственный интеллект",
+  "Биология",
+  "География",
+  "Экономика",
+  "Экология",
+  "Физика",
+  "Химия",
+  "Педагогика",
+];
+function affinity(row, tags = [], primary = []) {
+  if (!tags.length) return { tier: "matching", hits: [] };
+  const hits = matchEventTopics(row, tags);
+  const title = matchEventTopics(
+    {
+      title: row.title,
+      titleEn: row.titleEn,
+      originalTitle: row.originalTitle,
+      titleRu: row.titleRu,
+    },
+    tags,
+  );
+  const strong = primary.length
+    ? primary
+    : tags.filter((t) => !secondary.some((x) => key(x) === key(t)));
+  const focus = strong.length ? strong : tags;
+  const direct =
+    title.some((t) => focus.includes(t)) ||
+    (!primary.length && title.some((t) => ["ГИС", "ДЗЗ"].includes(t))) ||
+    (hits.some((t) => focus.includes(t)) &&
+      hits.length >= 2 &&
+      (!title.length || title.some((t) => !secondary.includes(t))));
+  return {
+    tier: direct ? "matching" : hits.length ? "related" : "other",
+    hits: direct && title.length ? title : hits,
+  };
+}
+Object.assign(module.exports, { nativeTopic, affinity });

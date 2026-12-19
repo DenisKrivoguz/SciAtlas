@@ -5,7 +5,8 @@ kbd {
 }
 :root {
   font:
-    14px/1.45 system-ui,
+    14px/1.45 "Inter Variable",
+    system-ui,
     sans-serif;
 }
 html,
@@ -397,4 +398,227 @@ dialog,
 .qwenChoices span {
   font-weight: 500;
   gap: 4px;
+}
+
+/* Portrait and touch */
+button[data-slot],
+.sheet .decisionBar button,
+.sheet [data-slot="field"] select {
+  min-height: 42px;
+}
+.sheet .row:first-child button,
+.entry button[title] {
+  min-width: 38px;
+  min-height: 40px;
+}
+.entry b {
+  font-size: 14px;
+  line-height: 1.34;
+}
+.entry .date strong {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.entry small {
+  font-size: 12px;
+}
+.sheet:has(.eventInfo) > .row:first-child {
+  position: static;
+}
+.sheet .eventHead > div {
+  flex-wrap: wrap;
+  align-content: center;
+}
+.sheet .decisionBar button:first-child {
+  flex: auto;
+}
+.sheet .factTip button {
+  min-width: 32px;
+  min-height: 32px;
+}
+.sheet .eventSpecs > div {
+  gap: 4px;
+}
+.eventViews [data-slot] {
+  min-height: 36px;
+  padding: 0 10px;
+}
+@media (max-width: 600px) {
+  .searchFilters:popover-open {
+    max-height: 92dvh !important;
+    width: 100vw !important;
+    max-width: 100vw !important;
+    margin: auto auto 0 !important;
+    border-radius: 20px 20px 0 0;
+    padding: 14px 16px;
+  }
+  .searchFilters::backdrop {
+    background: #0b152633;
+  }
+  .searchFilters .grid-cols-3 {
+    grid-template-columns: 1fr 1fr;
+  }
+  .searchFilters .grid-cols-3 > .field:last-child {
+    grid-column: span 2;
+  }
+  .searchFilters .field select,
+  .searchFilters .field input {
+    min-height: 38px;
+  }
+  .searchFilters .compactTags {
+    max-width: 100%;
+  }
+  .searchFilters .filterBottom button {
+    flex: 1;
+  }
+  .resultHeading:has(.eventViews) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 4px;
+  }
+  .eventViews {
+    grid-column: 1/-1;
+    width: 100%;
+  }
+  .eventViews [data-slot] {
+    flex: 1;
+    padding-inline: 5px;
+    min-height: 36px;
+  }
+  .eventViews [aria-label="Избранное"] {
+    flex: 0 0 44px;
+  }
+  .resultHeading .agencySelect:last-child {
+    width: auto;
+    min-width: 0;
+  }
+  .entry .date,
+  .entry .date:has(.indexCodes) {
+    width: 88px;
+    font-variant-numeric: tabular-nums;
+  }
+  .entry button {
+    gap: 5px;
+    padding-inline: 0;
+  }
+  .entry {
+    gap: 2px;
+  }
+  .entry b {
+    -webkit-line-clamp: 3;
+  }
+  .entry .date small {
+    font-size: 11px;
+  }
+  dialog.wide:has(.eventInfo, .decisionBar, .tripJourney, .guide) {
+    margin: auto auto 0;
+    max-height: 96dvh;
+    width: 100%;
+    max-width: 100%;
+    border-radius: 20px 20px 0 0;
+  }
+  .wide .sheet {
+    padding: 18px 16px 22px;
+    gap: 14px;
+    max-height: 94dvh;
+  }
+  .wide .sheet > .row:first-child {
+    position: static;
+  }
+  .wide .sheet .eventHead {
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .wide .sheet .eventHead > div {
+    align-content: start;
+    padding: 9px;
+    gap: 5px;
+  }
+  .eventHead > div strong {
+    font-size: 13px;
+  }
+  .wide .sheet .decisionBar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .wide .sheet .decisionBar button:first-child {
+    grid-column: 1/-1;
+  }
+  .decisionBar button {
+    white-space: normal;
+  }
+  .wide .sheet:has(.guide) .grid-cols-2 {
+    grid-template-columns: 1fr;
+  }
+  .sheet .tripFields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .tripJourney {
+    font-size: 15px;
+  }
+  .sheet [data-slot="field"] button {
+    white-space: normal;
+    height: auto;
+  }
+}
+.frame nav {
+  background: color-mix(in srgb, var(--paper) 48%, var(--fill));
+  padding: 10px 9px 8px;
+}
+.frame nav button.nav {
+  font-size: 14px;
+  min-height: 40px;
+  line-height: 1.35;
+  gap: 11px;
+}
+.frame nav .navLabel {
+  min-height: 34px;
+}
+.frame nav button.nav svg {
+  width: 17px;
+  height: 17px;
+}
+.frame .calendar .month button {
+  width: 32px;
+  height: 32px;
+}
+.frame .expanded .month button {
+  width: 38px;
+  height: 38px;
+  font-size: 14px;
+}
+@media (max-width: 989px) {
+  .frame:not(.mini) nav {
+    width: min(288px, 86vw);
+    background: color-mix(in srgb, var(--paper) 60%, var(--fill));
+  }
+  .overview {
+    gap: 20px;
+  }
+  .overview aside {
+    padding-left: 12px;
+  }
+}
+@media (max-width: 739px) {
+  .frame .overview aside {
+    padding: 0;
+  }
+  .overviewmain h1 {
+    font-size: 22px;
+  }
+  .frame .calendar .month button {
+    width: 38px;
+    height: 38px;
+    font-size: 14px;
+  }
+  .overview {
+    gap: 28px;
+  }
+  .overviewmain {
+    gap: 18px;
+  }
+  .overview .calendar {
+    border-top: 1px solid var(--rule);
+    padding-top: 12px;
+  }
 }

@@ -81,7 +81,16 @@ function parse(html, sourceUrl, organizer, code, input) {
       const m = text.match(
         /([A-Z][a-z]+) (\d{1,2})\s*(?:[–-]|to)\s*(?:([A-Z][a-z]+) )?(\d{1,2}), (20\d\d)/,
       );
-      const end = m ? date([m[3] || m[1], m[4], m[5]].join(" ")) : "";
+      const range = text.match(
+        /(\d{1,2})\s*[-–—]\s*(\d{1,2})\s+([a-z]+),?\s+(20\d\d)/i,
+      );
+      const end =
+        chunk.match(/datetime="(\d{4}-\d\d-\d\d)/g)?.[1]?.slice(10) ||
+        (range
+          ? date([range[2], range[3], range[4]].join(" "))
+          : m
+            ? date([m[3] || m[1], m[4], m[5]].join(" "))
+            : "");
       push(title, start, end, "Ереван", text, new URL(path, sourceUrl).href);
     }
   } else if (organizer === "IAHR") {

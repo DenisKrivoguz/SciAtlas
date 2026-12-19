@@ -1,3 +1,18 @@
+import { Button } from "@/components/ui/button";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Badge } from "@/components/ui/badge";
+import {
+  FieldGroup,
+  Field as GroupField,
+  FieldTitle,
+} from "@/components/ui/field";
+import {
+  Collapsible,
+  CollapsibleTrigger,
+  CollapsibleContent,
+} from "@/components/ui/collapsible";
+import { affinity } from "../desktop/topicMatch.cjs";
+import { point } from "../desktop/places.cjs";
 import { params, updatePlan, nextCheck, cabins, withCoach } from "./tripPlan";
 import {
   TrainFront,
@@ -185,8 +200,15 @@ export function Explore({ group }: { group: Kind }) {
   const stored = db.entries.filter((x) => x.group === group);
   const entries = stored.filter((x) => {
     if (view === "star") return x.star;
-    if (view === "all") return true;
-    if (!eventIsVisible(x, criteria.topics)) return false;
+    if (view === "all" && group !== "events") return true;
+    if (group === "events" && view !== "all") {
+      const tier = affinity(
+        x,
+        criteria.topics,
+        (saved.focus || []).filter((t) => criteria.topics.includes(t)),
+      ).tier;
+      if (tier !== view) return false;
+    }
     if (!x.countryCode && group === "funds") return false;
     if (!x.countryCode) return !x.source;
     if (!criteria.countries.includes(x.countryCode)) return false;
@@ -331,14 +353,13 @@ export function Explore({ group }: { group: Kind }) {
         const count = addResults(group, r.items, criteria);
         if (r.localProblem)
           return toast(r.localProblem + " · Сохранено " + count);
-        setView("matching");
         toast(
           "Результатов · " +
             count +
             (r.missed?.[0] === "веб-поиск с ИИ"
               ? group === "funds"
                 ? " · официальные каталоги"
-                : " · открытые календари"
+                : " · сайты организаторов"
               : r.missed?.length
                 ? " · Не проверено групп: " + r.missed.length
                 : "") +
@@ -422,6 +443,17 @@ export function Explore({ group }: { group: Kind }) {
             e.currentTarget.scrollTop = 0;
           }}
         >
+          <div className="filterTop row">
+            <strong>Параметры поиска</strong>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Закрыть фильтры"
+              onClick={() => filters.current?.hidePopover()}
+            >
+              <X />
+            </Button>
+          </div>
           <div className="grid grid-cols-3 gap-3">
             <Field
               label="Формат"
@@ -624,6 +656,56 @@ export function Explore({ group }: { group: Kind }) {
               on={(v) => update("topics", uniqueTopics(v))}
             />
           </div>
+          {group === "events" && topicCount > 1 && (
+            <Collapsible>
+              <CollapsibleTrigger asChild>
+                <Button variant="ghost">
+                  <SlidersHorizontal data-icon="inline-start" />
+                  Главные темы
+                  {saved.focus?.length
+                    ? " · " +
+                      saved.focus.filter((t) => criteria.topics.includes(t))
+                        .length
+                    : ""}
+                  <ChevronDown data-icon="inline-end" />
+                </Button>
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                <small>
+                  Остальные совпадения попадут в «Смежные». Без выбора действует
+                  автоматический подбор.
+                </small>
+                <ToggleGroup
+                  type="multiple"
+                  className="flex-wrap"
+                  aria-label="Главные темы"
+                  variant="outline"
+                  value={(saved.focus || []).filter((t) =>
+                    criteria.topics.includes(t),
+                  )}
+                  onValueChange={(v) => update("focus", v)}
+                >
+                  {criteria.topics.map((t) => (
+                    <ToggleGroupItem value={t} key={t}>
+                      {t}
+                    </ToggleGroupItem>
+                  ))}
+                </ToggleGroup>
+              </CollapsibleContent>
+            </Collapsible>
+          )}
+          <div className="filterBottom">
+            <Button
+              variant="secondary"
+              onClick={() => filters.current?.hidePopover()}
+            >
+              Готово
+            </Button>
+            <Button disabled={!!busy} onClick={start}>
+              <Search data-icon="inline-start" />
+              Найти
+            </Button>
+          </div>
         </div>
       </section>
       {group !== "events" && !db.settings.engine && (
@@ -632,17 +714,40 @@ export function Explore({ group }: { group: Kind }) {
         </button>
       )}
       <div className="row resultHeading">
-        <select
-          aria-label="Показать"
-          className="agencySelect"
-          value={view}
-          onChange={(e) => setView(e.target.value)}
-        >
-          <option value="matching">По фильтрам</option>
-          <option value="all">Весь каталог</option>
-          <option value="star">Избранное</option>
-        </select>
-        <b>{shown.length}</b>
+        {group === "events" ? (
+          <ToggleGroup
+            className="eventViews"
+            aria-label="Показать"
+            type="single"
+            value={view}
+            spacing={1}
+            onValueChange={(v) => {
+              if (v) {
+                setView(v);
+                setBase("");
+              }
+            }}
+          >
+            <ToggleGroupItem value="matching">Для меня</ToggleGroupItem>
+            <ToggleGroupItem value="related">Смежные</ToggleGroupItem>
+            <ToggleGroupItem value="all">Все</ToggleGroupItem>
+            <ToggleGroupItem value="star" aria-label="Избранное">
+              <Bookmark />
+            </ToggleGroupItem>
+          </ToggleGroup>
+        ) : (
+          <select
+            aria-label="Показать"
+            className="agencySelect"
+            value={view}
+            onChange={(e) => setView(e.target.value)}
+          >
+            <option value="matching">По фильтрам</option>
+            <option value="all">Весь каталог</option>
+            <option value="star">Избранное</option>
+          </select>
+        )}
+        <Badge variant="secondary">{shown.length}</Badge>
         {group === "events" && entries.length > 0 && (
           <select
             aria-label="Индексация"
@@ -732,6 +837,11 @@ export function Explore({ group }: { group: Kind }) {
     </>
   );
 }
+function listDate(value: string) {
+  if (api.platform === "android" && /^\d{4}-\d{2}-\d{2}$/.test(value))
+    return value.split("-").reverse().join(".");
+  return pretty(value);
+}
 export function Rows({
   items,
   picked,
@@ -750,7 +860,10 @@ export function Rows({
             className="plain grow min-w-0"
             onClick={() => (choose ? choose(x.id) : open(x.id))}
           >
-            <span className={"dot " + (x.read ? "read" : "")} />
+            <span
+              title={x.changed ? "Данные изменились" : x.read ? "" : "Новое"}
+              className={"dot " + (x.read ? "read" : "")}
+            />
             <span className="grow min-w-0">
               <b
                 title={
@@ -801,20 +914,22 @@ export function Rows({
                 <small className={x.deadline < day() ? "closed" : ""}>
                   {x.deadline < day()
                     ? "Приём закрыт"
-                    : "До " + pretty(x.deadline)}
+                    : "До " + listDate(x.deadline)}
                 </small>
               )}
             </span>
             {!choose && (
               <span className="date" title={x.indexing}>
                 <strong>
-                  {x.application?.stage || pretty(x.start) || x.kind}
+                  {x.application?.stage ||
+                    listDate(x.start) ||
+                    (x.group === "events" ? "" : x.kind)}
                 </strong>
                 {x.deadline && (
                   <small className={x.deadline < day() ? "closed" : ""}>
                     {x.deadline < day()
                       ? "Приём закрыт"
-                      : "До " + pretty(x.deadline)}
+                      : "До " + listDate(x.deadline)}
                   </small>
                 )}
                 {eventCodes(x) && (
@@ -927,13 +1042,37 @@ export function Detail({
         const item = db.entries.find((y) => y.id === x.id);
         if (!item || item.source !== source) return;
         const update: any = {};
-        for (const k of ["fees", "languages", "attendance", "indexing"])
+        if (f.range && f.range[0] === item.start && !item.end)
+          update.end = f.range[1];
+        const due = f.dates?.find((d) => d.label === "Аннотация")?.date;
+        if (due && !item.abstractDue) {
+          update.abstractDue = due;
+          if (!item.deadline) update.deadline = due;
+        }
+        for (const k of [
+          "fees",
+          "languages",
+          "attendance",
+          "indexing",
+          "submission",
+          "venue",
+          "email",
+          "location",
+        ])
           if (
             f[k] &&
             (!item[k] ||
               (k === "fees" && f[k].includes("·") && !item[k].includes("·")))
           )
             update[k] = f[k];
+        if (
+          f.location &&
+          item.trip &&
+          !item.trip.plan &&
+          item.trip.location == null &&
+          item.trip.to === (item.city || item.place)
+        )
+          update.trip = { ...item.trip, location: f.location };
         if (f.dates?.length)
           update.dates = [
             ...new Map(
@@ -959,13 +1098,38 @@ export function Detail({
   const a = x.application,
     t = x.trip,
     fund = x.group === "funds";
-  const [tab, select] = useState(
-    tripTab && t ? "Поездка" : a && !t ? "Заявка" : "Условия",
-  );
+  const [tab, select] = useState(tripTab && t ? "Поездка" : "Условия");
   const [participate, join] = useState(false);
+  const [paper, setPaper] = useState("");
+  const event = x.group === "events";
+  const focus = db.criteria.events?.focus || [];
+  const topics = db.criteria.events?.manualTopics
+    ? db.criteria.events.topics || []
+    : allTags();
+  const match = event
+    ? affinity(
+        x,
+        topics,
+        focus.filter((t) => topics.includes(t)),
+      )
+    : null;
+  const requirements = [
+    x.submission,
+    x.languages,
+    x.eligibility,
+    x.requirements,
+    x.terms,
+    x.email,
+  ].filter((v, i, arr) => v && arr.indexOf(v) === i);
+  React.useEffect(() => {
+    const pane = document.querySelector("dialog[open] .sheet");
+    pane?.scrollTo(0, 0);
+    pane?.parentElement?.scrollTo(0, 0);
+  }, [tab, participate]);
   const [p, set] = useState<any>({
     role: "Докладчик",
-    format: "Очное",
+    format:
+      participation(x.attendance) === "Онлайн" ? "Дистанционное" : "Очное",
     org: db.orgs.find((o) => o.id === db.primary)?.name || "",
     calendar: true,
     trip: false,
@@ -996,6 +1160,7 @@ export function Detail({
       trip: {
         from: db.profile.city || "",
         to: x.city || x.place,
+        location: x.location,
         depart: x.start,
         back: x.end || x.start,
         expenses: {},
@@ -1009,7 +1174,7 @@ export function Detail({
       close={close}
       wide
     >
-      {(a || t) && (
+      {(a || t) && !participate && (
         <div className="segments">
           {["Условия", ...(a ? ["Заявка"] : []), ...(t ? ["Поездка"] : [])].map(
             (v) => (
@@ -1026,73 +1191,96 @@ export function Detail({
       )}
       {tab === "Условия" && (
         <>
-          <Facts x={x} />
-          <div className="row flex-wrap">
-            <Link url={x.source}>Первоисточник</Link>
-            {x.place && (
-              <Link
-                url={"https://maps.apple.com/?q=" + encodeURIComponent(x.place)}
-              >
-                На карте
-              </Link>
-            )}
-            <Link url={x.apply}>Форма подачи</Link>
-            <button
-              className="plain ml-auto"
-              onClick={() => change(x.id, { star: !x.star })}
-            >
-              <Bookmark />
-              {x.star ? "Из избранного" : "В избранное"}
-            </button>
-          </div>
-          <div className="row flex-wrap">
-            <button
-              className="primary"
-              onClick={() => (a ? select("Заявка") : join(true))}
-            >
-              {a
-                ? "Моя заявка"
-                : fund
-                  ? "Подготовить заявку"
-                  : "Принять участие"}
-              <ArrowRight />
-            </button>
-            {dated && (
-              <button onClick={() => change(x.id, { calendar: !x.calendar })}>
-                <CalendarPlus />
-                {x.calendar ? "Убрать из календаря" : "В календарь"}
-              </button>
-            )}
-            {fund ? (
-              <button disabled={busy} onClick={proposal}>
-                <Sparkles />
-                Подобрать тему
-              </button>
-            ) : (
-              !t && (
-                <button onClick={scheduleTrip}>
-                  <Plane />
-                  Спланировать поездку
+          {!participate && (
+            <>
+              <Facts x={x} />
+              {match?.hits.length > 0 && (
+                <div className="matchLine">
+                  <span>Совпадение</span>
+                  {match.hits.slice(0, 3).map((t) => (
+                    <Badge key={t} variant="secondary">
+                      {t}
+                    </Badge>
+                  ))}
+                </div>
+              )}
+              {event && x.submission && <strong>{x.submission}</strong>}
+              <div className="row flex-wrap">
+                <Link url={x.source}>Первоисточник</Link>
+                {x.place && (
+                  <Link
+                    url={
+                      "https://maps.apple.com/?q=" + encodeURIComponent(x.place)
+                    }
+                  >
+                    На карте
+                  </Link>
+                )}
+                <Link url={x.apply}>Форма подачи</Link>
+                <button
+                  className="plain ml-auto"
+                  onClick={() => change(x.id, { star: !x.star })}
+                >
+                  <Bookmark />
+                  {x.star ? "Из избранного" : "В избранное"}
                 </button>
-              )
-            )}
-            <button
-              title="Удалить запись"
-              className="plain ml-auto"
-              onClick={() => {
-                if (confirm("Удалить запись вместе с заявкой и поездкой?")) {
-                  patch({ entries: db.entries.filter((e) => e.id !== x.id) });
-                  close();
-                }
-              }}
-            >
-              <Trash2 />
-            </button>
-          </div>
+              </div>
+              <div className="row flex-wrap decisionBar">
+                <Button onClick={() => (a ? select("Заявка") : join(true))}>
+                  {a ? "Моя заявка" : "Подготовить заявку"}
+                  <ArrowRight data-icon="inline-end" />
+                </Button>
+                {dated && (
+                  <button
+                    onClick={() => change(x.id, { calendar: !x.calendar })}
+                  >
+                    <CalendarPlus />
+                    {x.calendar ? "Убрать из календаря" : "В календарь"}
+                  </button>
+                )}
+                {fund ? (
+                  <button disabled={busy} onClick={proposal}>
+                    <Sparkles />
+                    Подобрать тему
+                  </button>
+                ) : (
+                  !t && (
+                    <button onClick={scheduleTrip}>
+                      <Plane />
+                      Спланировать поездку
+                    </button>
+                  )
+                )}
+                <button
+                  title="Удалить запись"
+                  className="plain ml-auto"
+                  onClick={() => {
+                    if (
+                      confirm("Удалить запись вместе с заявкой и поездкой?")
+                    ) {
+                      patch({
+                        entries: db.entries.filter((e) => e.id !== x.id),
+                      });
+                      close();
+                    }
+                  }}
+                >
+                  <Trash2 />
+                </button>
+              </div>
 
-          <Reply data={x.proposal} />
+              <Reply data={x.proposal} />
+            </>
+          )}
           {participate && (
-            <div className="inset stack">
+            <div className="stack">
+              <div className="row">
+                <Button variant="ghost" onClick={() => join(false)}>
+                  ‹ Назад
+                </Button>
+                <h3>Подготовка заявки</h3>
+              </div>
+              {event && <ApplicationGuide x={x} lines={requirements} />}
               {!fund && (
                 <div className="grid grid-cols-2 gap-2">
                   <Field
@@ -1165,6 +1353,47 @@ export function Detail({
       )}
       {tab === "Заявка" && a && (
         <>
+          {event && <ApplicationGuide x={x} lines={requirements} />}
+          {event && !a.role?.includes("Слушатель") && db.papers.length > 0 && (
+            <FieldGroup>
+              <GroupField>
+                <FieldTitle>Основа доклада</FieldTitle>
+                <Field
+                  label="Публикация"
+                  options={[
+                    ["", "По работам из профиля"],
+                    ...db.papers.map((v, i) => [String(i), v]),
+                  ]}
+                  value={paper}
+                  on={setPaper}
+                />
+                <Button
+                  variant="outline"
+                  disabled={!!busy}
+                  onClick={() =>
+                    run(
+                      "talk",
+                      {
+                        title: x.title,
+                        conditions: [x.theme, ...requirements]
+                          .join(" ")
+                          .slice(0, 2300),
+                        papers:
+                          paper === ""
+                            ? pubInput().slice(0, 20)
+                            : [{ n: 1, title: db.papers[Number(paper)] }],
+                      },
+                      (r) => change(x.id, { proposal: r }),
+                    )
+                  }
+                >
+                  <Sparkles data-icon="inline-start" />
+                  Предложить темы доклада
+                </Button>
+                <Reply data={x.proposal} />
+              </GroupField>
+            </FieldGroup>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <Field
               label={a.role}
@@ -1177,18 +1406,28 @@ export function Detail({
               on={(v) => setA("org", v)}
             />
           </div>
-          <Field
-            label={fund ? "Тема проекта" : "Название выступления"}
-            value={a.subject}
-            on={(v) => setA("subject", v)}
-          />
-          <Field
-            area
-            rows={6}
-            label={fund ? "Концепция" : "Аннотация"}
-            value={a.body}
-            on={(v) => setA("body", v)}
-          />
+          {!a.role?.includes("Слушатель") && (
+            <>
+              <Field
+                label={fund ? "Тема проекта" : "Название выступления"}
+                value={a.subject}
+                on={(v) => setA("subject", v)}
+              />
+              <Field
+                area
+                rows={6}
+                label={fund ? "Концепция" : "Аннотация"}
+                value={a.body}
+                on={(v) => setA("body", v)}
+              />
+              {event && (
+                <small>
+                  Слов в аннотации ·{" "}
+                  {a.body?.trim().split(/\s+/).filter(Boolean).length || 0}
+                </small>
+              )}
+            </>
+          )}
           <Field
             label="Статус · меняется вручную"
             options={stages}
@@ -1235,6 +1474,51 @@ export function Detail({
   );
 }
 
+function ApplicationGuide({ x, lines }) {
+  const due = x.abstractDue || x.deadline || x.paperDue;
+  return (
+    <section className="guide">
+      <strong>
+        {due
+          ? (x.abstractDue
+              ? "Аннотация"
+              : x.paperDue === due
+                ? "Статья"
+                : "Заявка") +
+            " до " +
+            pretty(due)
+          : "Условия подачи"}
+      </strong>
+      {lines.slice(0, 2).map((s) => (
+        <p key={s}>{s}</p>
+      ))}
+      {lines.length > 2 && (
+        <Collapsible>
+          <CollapsibleTrigger asChild>
+            <Button variant="ghost">
+              Все условия
+              <ChevronDown data-icon="inline-end" />
+            </Button>
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            {lines.slice(2).map((s) => (
+              <p key={s}>{s}</p>
+            ))}
+          </CollapsibleContent>
+        </Collapsible>
+      )}
+      <Link
+        url={
+          x.references?.find((r) =>
+            /participation|подaча|письмо|требован/i.test(r.title),
+          )?.url || x.source
+        }
+      >
+        Условия организатора
+      </Link>
+    </section>
+  );
+}
 const legName = { out: "Туда", back: "Обратно", hotel: "Проживание" };
 function vehicle(o) {
   const Icon =
@@ -1245,8 +1529,11 @@ function vehicle(o) {
         : Plane;
   return <Icon className="travelIcon" aria-label={o.category} />;
 }
-function cost(n) {
-  return n.toLocaleString("ru-RU", { maximumFractionDigits: 2 }) + " ₽";
+function cost(n, currency = "RUB") {
+  return (
+    n.toLocaleString("ru-RU", { maximumFractionDigits: 2 }) +
+    (currency === "RUB" ? " ₽" : " " + currency)
+  );
 }
 function Price({ o }) {
   const hint = [o.quote || o.provider, o.priceDate && pretty(o.priceDate)]
@@ -1257,7 +1544,7 @@ function Price({ o }) {
       {o.stale
         ? "Перепроверить"
         : o.amount
-          ? (o.estimate ? "≈ " : "от ") + cost(o.amount)
+          ? (o.estimate ? "≈ " : "от ") + cost(o.amount, o.currency)
           : "Цена неизвестна"}
     </span>
   );
@@ -1432,7 +1719,14 @@ function TripEditor({ x }: { x: Entry }) {
       selected: { ...plan.selected, [leg]: o.id },
     });
   }
-  const sum = costed.reduce((n, o) => n + o.amount, 0);
+  const totals = new Map<string, number>();
+  for (const o of costed) {
+    const currency = o.currency || "RUB";
+    totals.set(currency, (totals.get(currency) || 0) + o.amount);
+  }
+  const sum = [...totals]
+    .map(([currency, value]) => cost(value, currency))
+    .join(" + ");
   const airFirst =
     t.airFirst ??
     (!/ростов-на-дону/i.test(t.from) && /ростов-на-дону/i.test(t.to));
@@ -1468,6 +1762,15 @@ function TripEditor({ x }: { x: Entry }) {
             />
           ))}
         </div>
+        {fields.hotel && (
+          <Field
+            label="Координаты площадки для поиска рядом"
+            placeholder="Широта, долгота"
+            value={t.location}
+            aria-invalid={!!t.location && !point(t.location)}
+            on={(v) => setT("location", v)}
+          />
+        )}
         <div className="row flex-wrap tripChecks">
           {Object.entries({
             plane: "Самолёт",
@@ -1580,6 +1883,12 @@ function TripEditor({ x }: { x: Entry }) {
           </button>
         </div>
       </div>
+      <div className="tripJourney">
+        <Route />
+        <strong>
+          {[t.from, t.to].filter(Boolean).join(" → ") || "Маршрут"}
+        </strong>
+      </div>
       <div className="row flex-wrap tripActions">
         <button
           popoverTarget={filterId}
@@ -1609,18 +1918,20 @@ function TripEditor({ x }: { x: Entry }) {
             : invalid ||
               (plan ? "Обновить цены и маршрут" : "Подобрать маршрут и отели")}
         </button>
-        <button
-          disabled={loading || (!!busy && busy !== "Поиск объявлений")}
-          onClick={() => search(true)}
-          title="Дополнительный поиск в интернете на даты поездки. Нужны цена в рублях и ссылка на предложение."
-        >
-          <Sparkles />
-          {queuedTrip === x.id
-            ? "Убрать из очереди"
-            : busy === "Поиск объявлений"
-              ? "Цены через " + aiName + " после поиска"
-              : "Ещё цены через " + aiName}
-        </button>
+        {plan && db.settings.engine && (
+          <button
+            disabled={loading || (!!busy && busy !== "Поиск объявлений")}
+            onClick={() => search(true)}
+            title="Дополнительный поиск в интернете на даты поездки. Нужны цена в рублях и ссылка на предложение."
+          >
+            <Sparkles />
+            {queuedTrip === x.id
+              ? "Убрать из очереди"
+              : busy === "Поиск объявлений"
+                ? "Цены через " + aiName + " после поиска"
+                : "Проверить другие тарифы · " + aiName}
+          </button>
+        )}
         {plan?.ai && (
           <small
             role="status"
@@ -1677,7 +1988,7 @@ function TripEditor({ x }: { x: Entry }) {
                         : "С ценой " + costed.length + " из " + legs.length) +
                       " · " +
                       (estimate ? "≈ " : "от ") +
-                      cost(sum)
+                      sum
                     : "Выбрано " + chosen.length + " из " + legs.length}
                   <small>
                     {chosen
@@ -1803,13 +2114,19 @@ function TripEditor({ x }: { x: Entry }) {
                       Оформите каждый заказ у поставщика и отметьте его здесь.
                     </small>
                     <button
-                      disabled={!costed.length}
+                      disabled={
+                        !costed.some((o) => !o.currency || o.currency === "RUB")
+                      }
                       onClick={() => {
                         const expenses = { ...t.expenses };
                         const transport = costed.filter(
                             (o) => o.leg !== "hotel",
                           ),
-                          hotel = costed.find((o) => o.leg === "hotel");
+                          hotel = costed.find(
+                            (o) =>
+                              o.leg === "hotel" &&
+                              (!o.currency || o.currency === "RUB"),
+                          );
                         if (transport.length)
                           expenses["Проезд"] = String(
                             transport.reduce((a, b) => a + b.amount, 0),
@@ -1850,6 +2167,7 @@ function TripEditor({ x }: { x: Entry }) {
               <small className="ml-auto">≈ Ориентир по направлению</small>
             )}
           </div>
+          {leg === "hotel" && <HotelProviders trip={t} />}
           {fields.bag &&
             options.some(
               (o) =>
@@ -2023,6 +2341,48 @@ function TripEditor({ x }: { x: Entry }) {
   );
 }
 
+function HotelProviders({ trip }) {
+  const city = (trip.to || "")
+    .split(/[,·]/)[0]
+    .toLowerCase()
+    .trim()
+    .replace(/^г\.\s*/, "");
+  const routes = [
+    ["ереван|yerevan|erevan|երևան", "yerevan", "luchshie-oteli-erevana"],
+    ["челябинск|chelyabinsk", "chelyabinsk", "oteli-v-chelyabinske"],
+    ["москва|moscow", "moscow", "oteli-v-moskve"],
+    [
+      "санкт-петербург|saint petersburg",
+      "saint-petersburg",
+      "oteli-v-sankt-peterburge",
+    ],
+    [
+      "ростов-на-дону|rostov-on-don",
+      "rostov-on-don",
+      "oteli-v-rostove-na-donu",
+    ],
+    ["казань|kazan", "kazan", "oteli-v-kazani"],
+    ["сочи|sochi", "sochi", "oteli-v-sochi"],
+  ].find(([names]) => names.split("|").includes(city));
+  if (!routes) return null;
+  const query = new URLSearchParams({
+    checkin: trip.depart,
+    checkout: trip.back,
+    adults: "1",
+  });
+  return (
+    <div className="row flex-wrap hotelProviders">
+      <Link url={"https://travel.yandex.ru/hotels/" + routes[1] + "/?" + query}>
+        Яндекс Путешествия
+      </Link>
+      <Link
+        url={"https://www.ozon.ru/travel/hotels/category/" + routes[2] + "/"}
+      >
+        Ozon Travel · отели города
+      </Link>
+    </div>
+  );
+}
 function HotelPhoto({ src }) {
   const [img, set] = useState("");
   React.useEffect(() => {

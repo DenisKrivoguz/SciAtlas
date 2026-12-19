@@ -314,7 +314,7 @@ const grantSources = [
   {
     id: "others",
     label: "Другие фонды",
-    sites: ["https://rgo.ru", "https://grant.rgo.ru"],
+    sites: ["https://rgo.ru","https://grant.rgo.ru","https://fondpotanin.ru","https://fond.moscow","https://sochisirius.ru","https://rosmolodezh.ru","https://sk.ru"],
     agency: "Русское географическое общество, исследовательские гранты",
   },
 ];
@@ -368,14 +368,7 @@ function searchGroups(kind, country) {
       "Принимающие лаборатории, программы visiting researcher, академическая мобильность, полевые практики, научные школы и workshops для исследователей. Отдельно ищи открытые наборы и порядок подачи.",
     );
   }
-  const startingPoint = {
-    AM: "Проверь также календарь Ереванского государственного университета https://www.ysu.am/en/conferences и объявления НАН Армении.",
-    KG: "Для наук о Земле проверь также объявления Центрально-Азиатского института прикладных исследований Земли https://caiag.kg/ru/.",
-    MN: "Для географии и ДЗЗ проверь также Институт географии и геоэкологии Монгольской академии наук https://igg.ac.mn/en.",
-  }[country];
-  return startingPoint
-    ? groups.map((group) => group + " " + startingPoint)
-    : groups;
+  return groups;
 }
 
 const prompts = {

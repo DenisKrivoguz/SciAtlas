@@ -74,6 +74,23 @@ import {
 } from "./model";
 import { Settings, Profile } from "./Personal";
 import { Manual, Detail, Rows, Explore, Trips } from "./Explore";
+import {
+  SidebarHeader,
+  SidebarContent,
+  SidebarFooter,
+  SidebarMenu,
+  SidebarMenuItem,
+  SidebarMenuButton,
+  SidebarGroup,
+  SidebarGroupLabel,
+} from "@/components/ui/sidebar";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import { ChevronsUpDown, ChevronDown } from "lucide-react";
+import { DropdownMenu } from "radix-ui";
 import "./styles.css";
 const pages: any = {
   home: ["Обзор", Home],
@@ -90,10 +107,9 @@ const pages: any = {
   settings: ["Настройки", Settings2],
 };
 const groups = [
-  ["", "home", "calendar"],
+  ["", "home", "calendar", "chat"],
   ["Возможности", "events", "funds", "mobility"],
   ["Моя работа", "applications", "trips", "favorites", "contacts"],
-  ["", "chat"],
 ];
 function Welcome() {
   const [step, set] = useState(0);
@@ -281,10 +297,10 @@ function HomePage() {
                 (db.profile.name?.trim().split(/\s+/)[1] ||
                   db.profile.name?.trim() ||
                   db.profile.latin.trim().split(/\s+/)[0])
-              : "Обзор возможностей"}
+              : "Научный поиск"}
           </h1>
         </div>
-        <div className="quick">
+        <div className="quick" aria-label="Разделы поиска">
           {kinds.map((k, i) => {
             const [label, Icon] = pages[k];
             return (
@@ -294,16 +310,10 @@ function HomePage() {
                 </span>
                 <span className="grow">
                   <b>{label}</b>
-                  <small>
-                    {
-                      [
-                        "Конференции, симпозиумы и семинары",
-                        "Гранты, стипендии и студенческие конкурсы",
-                        "Стажировки, школы и принимающие лаборатории",
-                      ][i]
-                    }
-                  </small>
                 </span>
+                <small className="total">
+                  {recent.filter((x) => x.group === k).length || ""}
+                </small>
                 <ChevronRight />
               </button>
             );
@@ -331,7 +341,7 @@ function HomePage() {
         )}
         {recent.length > 0 ? (
           <div>
-            <h3 className="mb-2">Последние находки</h3>
+            <h3 className="mb-2">Недавние результаты</h3>
             <Rows items={recent.slice(0, 4)} />
           </div>
         ) : (
@@ -520,6 +530,7 @@ function App() {
   const data = useDB();
   const updates = useUpdates(data.settings.updates);
   const hasUpdate = updates.next && !updates.next.missing;
+  const [hiddenRelease, hideRelease] = useState("");
   useEffect(() => {
     document.documentElement.dataset.appearance = data.settings.theme;
     api.theme(data.settings.theme);
@@ -603,27 +614,31 @@ function App() {
       clearInterval(loop);
     };
   }, []);
-  const refreshed = useRef(false);
+  const refreshed = useRef(new Set<string>());
   useEffect(() => {
-    let disposed = false;
-    const check = async () => {
+    let disposed = false,
+      running = false;
+    const checkGroup = async (group: "events" | "funds") => {
       const mode = db.settings.refresh || "daily";
-      const last = db.results.events?.criteria;
+      const last = db.results[group]?.criteria;
+      const key = group + "Checked";
       if (
         !last ||
+        disposed ||
         db.welcome ||
         mode === "off" ||
-        (mode === "launch" && refreshed.current) ||
-        (mode === "daily" && db.settings.eventsChecked === day())
+        (mode === "launch" && refreshed.current.has(group)) ||
+        (mode === "daily" && db.settings[key] === day())
       )
         return;
-      const saved = db.criteria.events || {};
+      const saved = db.criteria[group] || {};
       const criteria = {
         ...last,
         ...saved,
         countries: saved.countries || last.countries || ["RU"],
-        region: "",
-        extra: "",
+        group,
+        region: group === "funds" ? (saved.region ?? last.region) : "",
+        extra: group === "funds" ? saved.extra : "",
         topics: saved.manualTopics ? saved.topics || [] : allTags(),
       };
       if (saved.period === "year") {
@@ -641,14 +656,25 @@ function App() {
         criteria.from = day();
         criteria.to = day(end);
       }
-      refreshed.current = true;
+      refreshed.current.add(group);
       try {
         const rows = await api.refreshEvents(criteria);
         if (disposed || db.settings.refresh === "off") return;
-        if (rows.length)
-          addResults("events", rows, db.results.events?.criteria || criteria);
-        patch({ settings: { ...db.settings, eventsChecked: day() } });
-      } catch {}
+        if (rows.length) addResults(group, rows, criteria);
+        patch({ settings: { ...db.settings, [key]: day() } });
+      } catch {
+        refreshed.current.delete(group);
+      }
+    };
+    const check = async () => {
+      if (running || disposed || document.hidden) return;
+      running = true;
+      try {
+        await checkGroup("events");
+        await checkGroup("funds");
+      } finally {
+        running = false;
+      }
     };
     const t = setTimeout(check, 15000),
       loop = setInterval(check, 30 * 60 * 1000);
@@ -667,7 +693,7 @@ function App() {
   function open(uid, route = false) {
     tripTab(route === true);
     message("");
-    change(uid, { read: true });
+    change(uid, { read: true, changed: false });
     show(uid);
     search("");
   }
@@ -787,6 +813,7 @@ function App() {
         tags: "Анализ публикаций",
         pull: "Загрузка модели",
         grant: "Подбор темы",
+        talk: "Подбор темы доклада",
         search: "Поиск объявлений",
         trip: input.assistant
           ? "Ищу предложения с ценой на даты поездки"
@@ -820,25 +847,32 @@ function App() {
       (x) => x.group === k && !x.read && eventIsVisible(x, visibleTopics),
     ).length;
     return (
-      <button
-        key={k}
-        className={"nav " + (page === k ? "active" : "")}
-        onClick={() => {
-          go(k);
-          if (api.platform === "android" && innerWidth < 990) collapse(true);
-          search("");
-        }}
-        title={label}
-      >
-        <Icon />
-        <span>{label}</span>
-        {k === "settings" && hasUpdate && (
-          <small className="ml-auto" title="Доступно обновление">
-            ↑ {updates.next.version}
-          </small>
-        )}
-        {n > 0 && <small className="ml-auto">{n}</small>}
-      </button>
+      <SidebarMenuItem key={k}>
+        <SidebarMenuButton
+          isActive={page === k}
+          aria-current={page === k ? "page" : undefined}
+          className={
+            "nav " +
+            (page === k ? "active" : "") +
+            (k === "settings" && hasUpdate ? " hasRelease" : "")
+          }
+          onClick={() => {
+            go(k);
+            if (api.platform === "android" && innerWidth < 990) collapse(true);
+            search("");
+          }}
+          title={label}
+        >
+          <Icon />
+          <span>{label}</span>
+          {k === "settings" && hasUpdate && (
+            <small className="ml-auto" title="Доступно обновление">
+              ↑ {updates.next.version}
+            </small>
+          )}
+          {n > 0 && <small className="ml-auto">{n}</small>}
+        </SidebarMenuButton>
+      </SidebarMenuItem>
     );
   }
   const selected = data.entries.find((x) => x.id === detail);
@@ -892,18 +926,108 @@ function App() {
       <div className={"frame " + (small ? "mini" : "")}>
         <nav>
           <div className="drag" />
-          <div className="links">
-            {groups.map(([name, ...items], i) => (
-              <div className="group" key={i}>
-                {name && <h5>{name}</h5>}
-                {items.map(nav)}
-              </div>
+          <SidebarHeader>
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger
+                className="workspaceName"
+                data-slot="workspace"
+                aria-label="Меню SciAtlas"
+              >
+                <img alt="" src="./mark.png" width="23" height="23" />
+                <span>SciAtlas</span>
+                <ChevronsUpDown className="ml-auto" />
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Portal>
+                <DropdownMenu.Content
+                  className="workspaceMenu"
+                  sideOffset={5}
+                  collisionPadding={12}
+                  align="start"
+                >
+                  <DropdownMenu.Label>
+                    {data.profile.name || data.profile.latin || "SciAtlas"}
+                  </DropdownMenu.Label>
+                  {["profile", "settings"].map((k) => {
+                    const [label, Icon] = pages[k];
+                    return (
+                      <DropdownMenu.Item
+                        key={k}
+                        onSelect={() => {
+                          go(k);
+                          search("");
+                          if (api.platform === "android" && innerWidth < 990)
+                            collapse(true);
+                        }}
+                      >
+                        <Icon />
+                        {label}
+                      </DropdownMenu.Item>
+                    );
+                  })}
+                </DropdownMenu.Content>
+              </DropdownMenu.Portal>
+            </DropdownMenu.Root>
+            <SidebarMenu>{groups[0].slice(1).map(nav)}</SidebarMenu>
+          </SidebarHeader>
+          <SidebarContent className="links">
+            {groups.slice(1).map(([name, ...items]) => (
+              <SidebarGroup key={name}>
+                {small ? (
+                  <SidebarMenu>{items.map(nav)}</SidebarMenu>
+                ) : (
+                  <Collapsible defaultOpen>
+                    <SidebarGroupLabel asChild>
+                      <CollapsibleTrigger className="navLabel">
+                        {name}
+                        <ChevronDown />
+                      </CollapsibleTrigger>
+                    </SidebarGroupLabel>
+                    <CollapsibleContent>
+                      <SidebarMenu>{items.map(nav)}</SidebarMenu>
+                    </CollapsibleContent>
+                  </Collapsible>
+                )}
+              </SidebarGroup>
             ))}
-          </div>
-          <div className="bottom">
-            {nav("profile")}
-            {nav("settings")}
-          </div>
+            {!small && data.entries.some((x) => x.star) && (
+              <SidebarGroup>
+                <SidebarGroupLabel>Закладки</SidebarGroupLabel>
+                <SidebarMenu>
+                  {data.entries
+                    .filter((x) => x.star)
+                    .slice(0, 4)
+                    .map((x) => {
+                      const Icon = pages[x.group]?.[1] || Bookmark;
+                      return (
+                        <SidebarMenuItem key={x.id}>
+                          <SidebarMenuButton
+                            className="nav shortcut"
+                            title={displayTitle(x)}
+                            onClick={() => {
+                              if (
+                                api.platform === "android" &&
+                                innerWidth < 990
+                              )
+                                collapse(true);
+                              open(x.id);
+                            }}
+                          >
+                            <Icon />
+                            <span>{displayTitle(x)}</span>
+                          </SidebarMenuButton>
+                        </SidebarMenuItem>
+                      );
+                    })}
+                </SidebarMenu>
+              </SidebarGroup>
+            )}
+          </SidebarContent>
+          <SidebarFooter className="bottom">
+            <SidebarMenu>
+              {nav("profile")}
+              {nav("settings")}
+            </SidebarMenu>
+          </SidebarFooter>
         </nav>
         {api.platform === "android" && !small && (
           <button
@@ -917,7 +1041,7 @@ function App() {
             <button
               aria-expanded={!small}
               title="Боковая панель"
-              className="plain"
+              className={small && hasUpdate ? "plain hasRelease" : "plain"}
               onClick={() => collapse(!small)}
             >
               <PanelLeft />
@@ -961,6 +1085,34 @@ function App() {
               }
             >
               {notices}
+              {page === "home" &&
+                !find &&
+                hasUpdate &&
+                updates.next.version !== hiddenRelease && (
+                  <div className="updateLine" role="status">
+                    <div className="row">
+                      <Download />
+                      <span>
+                        Доступна <b>SciAtlas {updates.next.version}</b>
+                      </span>
+                      <button
+                        className="textlink ml-auto"
+                        onClick={updates.download}
+                        disabled={!!updates.busy}
+                      >
+                        {updates.busy || "Скачать"}
+                      </button>
+                      <button
+                        className="plain"
+                        aria-label="Скрыть уведомление"
+                        onClick={() => hideRelease(updates.next.version)}
+                      >
+                        <X />
+                      </button>
+                    </div>
+                    {updates.message && <small>{updates.message}</small>}
+                  </div>
+                )}
               {find ? (
                 <Rows
                   items={data.entries.filter((x) =>

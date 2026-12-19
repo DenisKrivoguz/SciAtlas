@@ -72,7 +72,41 @@ function readRgo(html) {
   }
   return rows;
 }
-async function fundCalls(input, signal, page, direct, emit, missed = []) {
+const subjectAreas = {
+  "Науки о Земле": /наук[иа] о земле|географи|геонаук|геофизик/i,
+  "Науки о жизни": /наук[иа] о жизни|биологическ/i,
+  Информатика: /информатик|информационн.{1,5}технолог/i,
+};
+function readConditions(text) {
+  const plain = text.replace(/\s+/gu, " ").trim();
+  const snippet = (re) =>
+    plain.split(/(?<=[.!?])\s+/u).find((s) => s.length < 600 && re.test(s)) ||
+    "";
+  return {
+    priorities: Object.keys(subjectAreas)
+      .filter((k) => subjectAreas[k].test(plain))
+      .join(", "),
+    eligibility: snippet(
+      /заявител.{0,30}(?:могут|явля)|руководител.{0,24}(?:может|должен)|к участию.{0,12}допуск/i,
+    ),
+    fees:
+      snippet(/размер.{0,25}гранта.{0,110}(?:руб|млн)/i).match(
+        /(?:от )?\d+(?:[.,]\d+)?(?:\s*(?:до|–|—|-)\s*\d+(?:[.,]\d+)?)?\s*(?:млн|миллион\S*)\s*(?:рублей|руб)?(?: в год| ежегодно)?/i,
+      )?.[0] || "",
+    partner: snippet(
+      /(?:иностранн|зарубежн|китайск|вьетнамск).{0,26}(?:партн|коллектив|организац)/i,
+    ),
+  };
+}
+async function fundCalls(
+  input,
+  signal,
+  page,
+  direct,
+  emit,
+  missed = [],
+  inspect,
+) {
   if (
     !input.countries?.includes("RU") ||
     !["", "Все виды", "Гранты"].includes(input.type || "") ||
@@ -91,23 +125,67 @@ async function fundCalls(input, signal, page, direct, emit, missed = []) {
           row.deadline > input.to
         )
           return false;
+        return true;
+      })
+      .map((row) => ({ ...row, kind: "Грант", countryCode: "RU" }));
+    const accepted = [];
+    let next = 0;
+    async function worker() {
+      while (next < rows.length && !signal.aborted) {
+        const row = rows[next++];
+        const body =
+          row.documentsUrl && inspect
+            ? await inspect(row.documentsUrl, signal)
+                .then((f) => f.docs.map((d) => d.body).join(" "))
+                .catch(() => "")
+            : "";
+        const detail = readConditions(body);
         const text = [
           row.title,
           row.agency,
           row.agency === "РНФ"
             ? "Российский научный фонд"
             : "Русское географическое общество",
-        ]
-          .join(" ")
-          .toLowerCase();
-        if (!text.includes(input.q?.trim().toLowerCase() || "")) return false;
-        return (
-          !input.topics?.length || matchEventTopics(row, input.topics).length
+          body,
+        ].join(" ");
+        if (
+          input.q?.trim() &&
+          !text.toLowerCase().includes(input.q.trim().toLowerCase())
+        )
+          continue;
+        const hits = matchEventTopics(
+          { title: row.title, evidence: body },
+          input.topics || [],
         );
-      })
-      .map((row) => ({ ...row, kind: "Грант", countryCode: "RU" }));
-    if (rows.length && !signal.aborted) emit(rows);
-    return rows;
+        const earth =
+          detail.priorities.includes("Науки о Земле") &&
+          input.topics?.some((t) =>
+            /ГИС|ДЗЗ|Географ|Гидролог|Климат|Геолог|Почвоведение|Ландшафт|Земной покров/.test(
+              t,
+            ),
+          );
+        const match = hits.length || earth || !input.topics?.length;
+        if (
+          !match &&
+          detail.priorities &&
+          !/всем отраслям|любым направлениям/i.test(body)
+        )
+          continue;
+        Object.assign(row, detail, {
+          terms: detail.partner,
+          matchedTopics: hits,
+          theme: match
+            ? hits.join(", ") || detail.priorities
+            : "Тематика требует уточнения",
+        });
+        if (!signal.aborted) {
+          accepted.push(row);
+          emit([row]);
+        }
+      }
+    }
+    await Promise.all([worker(), worker()]);
+    return accepted;
   }
   const jobs = [
     ministryCalls(input, signal, page, direct, emit),
@@ -123,4 +201,4 @@ async function fundCalls(input, signal, page, direct, emit, missed = []) {
     throw Error("Не удалось открыть каталоги грантов");
   return results.flatMap((v) => (v.status === "fulfilled" ? v.value : []));
 }
-module.exports = { readRnf, readRgo, fundCalls };
+module.exports = { readConditions, readRnf, readRgo, fundCalls };

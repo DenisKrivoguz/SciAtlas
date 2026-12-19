@@ -92,10 +92,14 @@ window.atlas = {
   },
   refreshTrip: (input) => find(input, AbortSignal.timeout(26000)),
   refreshEvents: async (input) => {
-    const criteria = { ...input, group: "events", region: "", extra: "" };
+    const criteria =
+      input.group === "funds"
+        ? input
+        : { ...input, group: "events", region: "", extra: "" };
     const items = await supplements(criteria, AbortSignal.timeout(110000));
     const events = clean({ items: adapt({ items }, criteria, { code: "RU" }) });
-    await enrich(events, AbortSignal.timeout(45000));
+    if (criteria.group === "events")
+      await enrich(events, AbortSignal.timeout(45000));
     return events;
   },
   eventFacts: async ({ source, references }) => {

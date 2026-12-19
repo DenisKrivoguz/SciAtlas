@@ -240,9 +240,9 @@ export function Settings({ compact = false }) {
       )}
       {!compact && (
         <>
-          <h3>Конференции</h3>
+          <h3>Конференции и гранты</h3>
           <Field
-            label="Обновление открытых календарей"
+            label="Проверять объявления"
             value={cfg.refresh || "daily"}
             options={[
               ["daily", "Раз в сутки"],

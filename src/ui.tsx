@@ -224,6 +224,12 @@ export function Calendar({ compact = false }) {
               ) : (
                 <button
                   key={d}
+                  aria-pressed={sel === d}
+                  aria-label={new Date(y, m, n).toLocaleDateString("ru-RU", {
+                    day: "numeric",
+                    month: "long",
+                    year: "numeric",
+                  })}
                   className={[
                     "plain",
                     day() === d ? "today" : "",

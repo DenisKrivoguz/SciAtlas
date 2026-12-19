@@ -10,7 +10,7 @@ export function useUpdates(setting: string) {
   useEffect(() => {
     api.version().then(setVersion);
   }, []);
-  async function check(manual = true) {
+  async function check() {
     if (lock.current) return;
     lock.current = true;
     setBusy("Проверка…");
@@ -25,10 +25,7 @@ export function useUpdates(setting: string) {
             ? ""
             : "Установлена последняя версия",
       );
-      localStorage.setItem(
-        "lastReleaseCheck",
-        JSON.stringify({ time: Date.now(), version, result }),
-      );
+      lastSuccess.current = Date.now();
     } catch {
       setMessage("Не удалось проверить выпуск на GitHub");
     } finally {
@@ -53,25 +50,25 @@ export function useUpdates(setting: string) {
       setBusy("");
     }
   }
+  const lastSuccess = useRef(0);
   useEffect(() => {
     if (!version || setting === "off") return;
-    function poll() {
-      let saved;
-      try {
-        saved = JSON.parse(localStorage.getItem("lastReleaseCheck") || "null");
-      } catch {}
-      const elapsed = Date.now() - saved?.time;
-      if (saved?.version === version && elapsed >= 0 && elapsed < 86400000) {
-        if (saved.result?.version) setNext(saved.result);
-        return;
-      }
-      void check(false);
-    }
-    const first = setTimeout(poll, 4500),
+    // Always check once on launch. A resumed app checks again when due.
+    const launch = () => {
+      if (!document.hidden) void check();
+    };
+    const poll = () => {
+      if (Date.now() - lastSuccess.current >= 86400000) launch();
+    };
+    const first = setTimeout(launch, 1400),
       timer = setInterval(poll, 3600000);
+    document.addEventListener("visibilitychange", poll);
+    window.addEventListener("online", poll);
     return () => {
       clearTimeout(first);
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", poll);
+      window.removeEventListener("online", poll);
     };
   }, [version, setting]);
   return { version, next, busy, message, check, download };
@@ -104,12 +101,12 @@ export function Updates({ state: s }) {
             patch({
               settings: {
                 ...db.settings,
-                updates: e.target.checked ? "daily" : "off",
+                updates: e.target.checked ? "launch" : "off",
               },
             })
           }
         />
-        Проверять GitHub раз в сутки
+        Проверять обновления при запуске
       </label>
       {s.message && <small role="status">{s.message}</small>}
     </section>

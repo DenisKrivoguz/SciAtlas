@@ -22,7 +22,7 @@ mkdir -p "$dir/res/drawable-nodpi" "$dir/classes" "$dir/dex"
 node scripts/mobile.mjs "$dir/assets"
 unzip -q "$aar" 'jni/arm64-v8a/*' -d "$dir"
 mv "$dir/jni" "$dir/lib"
-cp public/mark.png "$dir/res/drawable-nodpi/icon.png"
+cp -R android/res/. "$dir/res/"
 aapt2 compile --dir "$dir/res" -o "$dir/res.zip"
 aapt2 link -I "$jarfile" --manifest android/AndroidManifest.xml --version-name "$version" --version-code "$code" -A "$dir/assets" "$dir/res.zip" -o "$dir/unsigned.apk"
 javac -encoding UTF-8 --release 11 -classpath "$jarfile" -d "$dir/classes" android/*.java

@@ -28,6 +28,7 @@ const fields = [
   "titleRu",
   "titleEn",
   "place",
+  "submission",
   "host",
   "start",
   "end",
@@ -106,6 +107,7 @@ function clean(data, allowed) {
   return entries;
 }
 const actions = {
+  talk: "Предложи две разные темы доклада по выбранным публикациям автора и условиям конференции. Для каждой укажи подходящую секцию, если она известна, и чего не хватает для подачи. Не выдумывай данные, секции и результаты. Если совпадения нет, так и скажи.",
   translate:
     'Переведи название научного мероприятия с оригинального языка на русский и английский без пояснений. Сохрани сокращения, номера, год и смысл. Не добавляй других сведений. Формат JSON {"titleRu":"…","titleEn":"…"}.',
   search:
@@ -141,7 +143,7 @@ async function run(task, signal, progress) {
     progress(
       directFunds
         ? "Проверяю Минобрнауки, РНФ и РГО"
-        : "Открытые календари · без ИИ",
+        : "Проверяю сайты организаторов",
     );
     const items = [],
       unavailable = [];
@@ -176,7 +178,10 @@ async function run(task, signal, progress) {
     if (mode === "trip")
       progress("Ищу в интернете предложения с ценой на выбранные даты");
     if (mode !== "search") return await once(task, signal, progress, ask);
-    const jobs = search.plan(input),
+    const jobs =
+        ask && input.group === "events"
+          ? search.annualJobs(input)
+          : search.plan(input),
       items = [],
       missed = [];
     let reason, localProblem;
@@ -226,7 +231,9 @@ async function run(task, signal, progress) {
             "/" +
             jobs.length +
             " · " +
-            (mobileLocal && job.country ? job.country : job.name) +
+            (mobileLocal && job.country && input.group !== "funds"
+              ? job.country
+              : job.name) +
             " · " +
             m,
         );
@@ -328,15 +335,20 @@ async function run(task, signal, progress) {
         missed.push(job.name);
       }
     }
+    const cursor =
+      mobileLocal && jobs.length > 1 ? runtime.cursor(input, jobs) : null;
     const queue = [...jobs.entries()];
     const workers = Array.from(
       { length: !ask && input.group === "events" ? 2 : 1 },
       async () => {
-        while (queue.length && !signal.aborted && !localProblem)
+        while (queue.length && !signal.aborted && !localProblem) {
+          cursor?.advance();
           await processJob(queue.shift());
+        }
       },
     );
     await Promise.all(workers);
+    if (!queue.length && !signal.aborted && !localProblem) cursor?.finish();
     if (!signal.aborted) progress("Проверяю открытые источники");
     await supplements;
     signal.throwIfAborted();

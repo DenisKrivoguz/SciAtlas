@@ -1,0 +1,89 @@
+// The schedule service identifies settlements by c..., stations by s...
+// Do not book a similarly named station or silently pick the first namesake.
+const norm = (s) =>
+  String(s || "")
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/ё/g, "е")
+    .replace(/[-_–\s]+/g, " ")
+    .trim();
+const aliases = {
+  yerevan: "ереван",
+  erevan: "ереван",
+  երևան: "ереван",
+  երեւան: "ереван",
+  chelyabinsk: "челябинск",
+  moscow: "москва",
+  "rostov on don": "ростов-на-дону",
+};
+const abroad = {
+  10262: "armenia/erevan",
+  162: "kazakhstan/almaty",
+  163: "kazakhstan/astana",
+  157: "belarus/minsk",
+  10335: "uzbekistan/tashkent",
+};
+function settlement(raw, query) {
+  const candidates = raw?.[1];
+  if (!Array.isArray(candidates)) return [];
+  const [name, area] = query.split(/[,·]/).map(norm);
+  const rows = candidates.filter(
+    (r) =>
+      Array.isArray(r) &&
+      /^c\d+$/.test(r[0]) &&
+      [r[1], r[3]].some((s) => s && norm(s) === name),
+  );
+  const precise =
+    rows.length > 1 && area
+      ? rows.filter((r) => norm(r[2]).includes(area))
+      : rows;
+  if (precise.length > 1)
+    throw Error("Уточните регион города «" + query + "» через запятую");
+  if (!precise.length) return [];
+  const [id, title, , slug] = precise[0];
+  return [
+    Number(id.slice(1)),
+    /^[a-z0-9_-]+$/.test(slug) ? slug : "",
+    title.toLowerCase(),
+  ];
+}
+async function resolveCity(query, lookup, get) {
+  const parts = String(query || "")
+    .split(/[,·]/)
+    .map((s) => s.trim().replace(/^г\.\s*/i, ""));
+  const first = aliases[norm(parts[0])] || parts[0];
+  const known = lookup(first);
+  if (
+    known[0] ||
+    !first ||
+    /^(?:неизвестно|онлайн|online|дистанционно|не указан[оа]?)$/i.test(first)
+  )
+    return known;
+  const data = await get(
+    "https://suggests.rasp.yandex-net.ru/all_suggests?format=old&part=" +
+      encodeURIComponent(first),
+  )
+    .then(JSON.parse)
+    .catch(() => null);
+  return settlement(data, [first, ...parts.slice(1)].join(","));
+}
+function point(value) {
+  const m = String(value || "").match(
+    /^\s*(-?\d+(?:\.\d+)?)\s*[,; ]\s*(-?\d+(?:\.\d+)?)\s*$/,
+  );
+  if (m && Math.abs(+m[1]) <= 90 && Math.abs(+m[2]) <= 180)
+    return [+m[1], +m[2]];
+}
+function distance(origin, hotel) {
+  const a = point(origin),
+    b = point(hotel);
+  if (!a || !b) return;
+  const r = Math.PI / 180;
+  const z =
+    Math.sin(((a[0] - b[0]) * r) / 2) ** 2 +
+    Math.cos(a[0] * r) *
+      Math.cos(b[0] * r) *
+      Math.sin(((a[1] - b[1]) * r) / 2) ** 2;
+  return Math.round(12742000 * Math.asin(Math.min(1, Math.sqrt(z))));
+}
+module.exports = { resolveCity, settlement, point, distance, abroad };

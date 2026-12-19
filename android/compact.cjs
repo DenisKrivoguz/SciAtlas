@@ -67,6 +67,14 @@ function compact(prompt, { mode, input: i, job, batch = [] } = {}) {
             .map((pair) => pair.join("\n"))
             .join("\n"));
       break;
+    case "talk":
+      s =
+        answer +
+        "Предложи две темы доклада по этим работам и условиям. Не придумывай результаты, назови пробелы. " +
+        fit(i.title + " " + i.conditions, 500) +
+        "\n" +
+        fit(papers(i.papers), 670);
+      break;
     case "grant":
       s =
         answer +
@@ -115,11 +123,17 @@ function attach(parsed, page) {
 }
 // Limit expensive on-device generation to relevant, distinct pages.
 function candidates(results, input, seen, limit = 3) {
-  const { matchEventTopics } = require("../desktop/topicMatch.cjs");
+  const { matchEventTopics, affinity } = require("../desktop/topicMatch.cjs");
   const query = input.q?.trim().toLowerCase();
   const ranked = [];
   for (const page of results) {
     if (!page.url || seen.has(page.url)) continue;
+    if (
+      /^https?:\/\/(?:www\.)?(?:bing\.com|(?:alisa|alice)\.yandex\.ru|google\.com|ya\.ru)(?:\/|$)/i.test(
+        page.url,
+      )
+    )
+      continue;
     const body = [page.title, page.summary, page.text]
       .filter(Boolean)
       .join(" ");
@@ -129,6 +143,11 @@ function candidates(results, input, seen, limit = 3) {
     ).length;
     if (input.group === "events" && input.topics?.length && !hits) continue;
     const score =
+      (input.group === "events" &&
+      affinity({ title: page.title, evidence: body }, input.topics, input.focus)
+        .tier === "matching"
+        ? 12
+        : 0) +
       hits * 4 +
       Number(!!query && body.toLowerCase().includes(query)) * 3 +
       Number(/20\d\d/.test(body));
@@ -143,4 +162,39 @@ function candidates(results, input, seen, limit = 3) {
   }
   return chosen;
 }
-module.exports = { compact, attach, candidates };
+// A slow search may reach Android's time limit. Keep a cursor per search
+// section without persisting publication titles, prompts or result pages.
+function rotateJobs(store, input, jobs) {
+  const key = "sciatlas-next-" + input.group;
+  let signature = 0;
+  const pattern = [
+    input.type,
+    input.q,
+    input.topics,
+    input.focus,
+    input.from?.slice(0, 4),
+    input.to?.slice(0, 4),
+    jobs.map((j) => [j.code, j.name]),
+  ];
+  for (const c of JSON.stringify(pattern))
+    signature = (Math.imul(signature, 31) + c.charCodeAt(0)) | 0;
+  const previous = store.getItem(key)?.split(":");
+  const next = Number(previous?.[1]);
+  let index =
+    Number(previous?.[0]) === signature &&
+    next >= 0 &&
+    next < jobs.length &&
+    Number.isInteger(next)
+      ? next
+      : 0;
+  if (index) jobs.push(...jobs.splice(0, index));
+  return {
+    advance() {
+      store.setItem(key, signature + ":" + (++index % jobs.length));
+    },
+    finish() {
+      store.removeItem(key);
+    },
+  };
+}
+module.exports = { rotateJobs, compact, attach, candidates };

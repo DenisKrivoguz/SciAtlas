@@ -150,7 +150,7 @@ try {
     .locator("dialog")
     .getByRole("button", { name: "Добавить", exact: true })
     .click();
-  await btn("Принять участие");
+  await btn("Подготовить заявку");
   await p.getByText("Создать план поездки").click();
   await btn("Создать черновик");
   await btn("Фильтры поездки");
@@ -326,14 +326,14 @@ try {
   await app.evaluate(({ ipcMain }) => {
     ipcMain.removeHandler("checkUpdate");
     ipcMain.handle("checkUpdate", () => ({
-      version: "0.7.2",
+      version: "0.8.1",
       size: 128000000,
     }));
   });
   await btn("Настройки");
   await btn("Проверить обновления");
-  await p.getByRole("button", { name: /Скачать 0.7.2/ }).waitFor();
-  await p.getByText("Проверять GitHub раз в сутки").click();
+  await p.getByRole("button", { name: /Скачать 0.8.1/ }).waitFor();
+  await p.getByText("Проверять обновления при запуске").click();
   await snap("updates8");
   const about = p.getByRole("region", { name: "О приложении" });
   await about.scrollIntoViewIfNeeded();
@@ -441,6 +441,8 @@ try {
   });
   await btn("Конференции");
   await btn("Найти");
+  const related = p.getByRole("radio", { name: "Смежные" });
+  await related.click();
   await p.getByText("Научные чтения · тест").first().waitFor();
   await snap("searchList");
   await app.evaluate(({ ipcMain }) => {
@@ -463,6 +465,7 @@ try {
   await p.keyboard.press("Escape");
   await btn("Найти");
   await p.getByText("Результатов · 0").waitFor();
+  await related.click();
   await p.getByText("Научные чтения · тест").first().waitFor();
   await btn("Финансирование");
   await btn("Фильтры");

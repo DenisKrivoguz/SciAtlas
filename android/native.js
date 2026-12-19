@@ -1,4 +1,4 @@
-import { compact, attach, candidates } from "./compact.cjs";
+import { rotateJobs, compact, attach, candidates } from "./compact.cjs";
 export { attach, candidates };
 let seq = 0;
 const pending = new Map();
@@ -49,6 +49,7 @@ export const local = async (signal, progress) => async (prompt, context) => {
   return answer;
 };
 export const mobile = true;
+export const cursor = (input, jobs) => rotateJobs(localStorage, input, jobs);
 export async function fetchPage(src, signal) {
   const r = await fetch(src, { signal });
   if (!r.ok) throw Error();

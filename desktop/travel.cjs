@@ -24,7 +24,10 @@ function segments(html) {
   return [];
 }
 const { decodeHtml } = require("./profiles.cjs");
+const { resolveCity, distance, abroad } = require("./places.cjs");
 const cities = {
+  ереван: [10262, "yerevan"],
+  челябинск: [56, "chelyabinsk"],
   барнаул: [197, "barnaul"],
   москва: [213, "moskva"],
   казань: [43, "kazan"],
@@ -112,14 +115,15 @@ function timetable(html, url, mode, leg, date, a, b, limit = 6) {
   }
   return list.slice(0, limit);
 }
-function hotels(html, depart, back, slug) {
+function hotels(html, depart, back, slug, origin) {
+  const path = slug.includes("/") ? "/" + slug : "/main/cities/" + slug;
   const canonical = html
     .match(/property="og:url"\s+content="([^"]+)"/)?.[1]
     ?.replaceAll("&amp;", "&");
   if (
     !canonical ||
     !canonical.includes("in=" + ru(depart) + "&out=" + ru(back)) ||
-    !canonical.includes("/cities/" + slug + "?")
+    !canonical.startsWith("https://101hotels.com" + path + "?")
   )
     return [];
   const list = [];
@@ -134,21 +138,23 @@ function hotels(html, depart, back, slug) {
       /<img[^>]*src="(https:\/\/[^"]+)"[^>]*itemprop="image"/,
     )?.[1];
     const link = part.match(
-      /<a href="(\/main\/cities\/[^"]+\.html)" class="price-value-link[^"]*" data-query_params="(\?[^"]+)"/,
+      /<a href="(\/[^"]+\.html)" class="price-value-link[^"]*"(?:\s*data-query_params="(\?[^"]+)")?/,
     );
-    const amount = Number(
-      part.match(/data-price-currency="RUB" data-price-value="([\d.]+)"/)?.[1],
+    const price = part.match(
+      /data-price-currency="([A-Z]{3})" data-price-value="([\d.]+)"/,
     );
+    const amount = Number(price?.[2]),
+      currency = price?.[1];
     if (
       !title ||
       !link ||
-      !link[1].startsWith("/main/cities/" + slug + "/") ||
+      !link[1].startsWith(path + "/") ||
       !Number.isFinite(amount) ||
       amount <= 0
     )
       continue;
     const u = new URL(
-      link[1] + link[2].replaceAll("&amp;", "&"),
+      link[1] + (link[2] || "").replaceAll("&amp;", "&"),
       "https://101hotels.com",
     );
     for (const [k, v] of Object.entries({
@@ -159,9 +165,25 @@ function hotels(html, depart, back, slug) {
     }))
       u.searchParams.set(k, v);
     u.hash = "hotel-rooms-container";
+    const coords = ["latitude", "longitude"].map(
+      (k) =>
+        part.match(
+          new RegExp('itemprop="' + k + '"\\s+content="([\\d.\\-]+)"'),
+        )?.[1],
+    );
+    const meters = distance(origin, coords);
     list.push({
       title,
-      detail,
+      meters,
+      currency,
+      detail:
+        meters == null
+          ? detail
+          : (meters < 1000
+              ? meters + " м"
+              : (meters / 1000).toFixed(1) + " км") +
+            " по прямой до площадки · " +
+            detail,
       leg: "hotel",
       date: depart,
       back,
@@ -175,6 +197,14 @@ function hotels(html, depart, back, slug) {
       minimum: true,
     });
   }
+  if (list.some((x) => x.meters != null))
+    return list
+      .sort(
+        (a, b) =>
+          (a.meters ?? Infinity) - (b.meters ?? Infinity) ||
+          a.amount - b.amount,
+      )
+      .slice(0, 8);
   list.sort((a, b) => a.amount - b.amount);
   return [
     ...new Set([
@@ -193,8 +223,7 @@ function hotels(html, depart, back, slug) {
 const { combine, priceRows } = require("./fares.cjs");
 async function find(input, signal) {
   const { from, to, depart, back } = input;
-  const start = city(from),
-    end = city(to);
+
   const check = AbortSignal.any([signal, AbortSignal.timeout(24000)]);
   const cache = new Map();
   function get(url) {
@@ -238,36 +267,41 @@ async function find(input, signal) {
       (row) => !row.soldOut,
     );
   }
+  const [start, end] = await Promise.all([
+    input.train || input.plane ? resolveCity(from, city, get) : [],
+    resolveCity(to, city, get),
+  ]);
+  signal.throwIfAborted();
   const tasks = [];
   if (start[0] && end[0] && start[0] !== end[0]) {
-    const via = city(
-      input.via || ([start[0], end[0]].includes(39) ? "Краснодар" : ""),
-    );
+    const hubs =
+      input.direct || !input.train || !input.plane
+        ? []
+        : input.via
+          ? [await resolveCity(input.via, city, get)]
+          : [start[0], end[0]].includes(39)
+            ? [city("Краснодар"), city("Сочи")]
+            : [];
     for (const [leg, date, x, y] of [
       ["out", depart, start, end],
       ["back", back, end, start],
     ]) {
-      const transfer =
-        input.train &&
-        input.plane &&
-        !input.direct &&
-        via[0] &&
-        ![x[0], y[0]].includes(via[0]);
-      if (transfer) {
-        const airFirst = input.airFirst ?? (start[0] !== 39 && end[0] === 39);
-        const fly = leg === "out" ? airFirst : !airFirst;
-        tasks.push(
-          Promise.all([
-            route(leg, date, x, via, fly ? "plane" : "train"),
-            route(leg, date, via, y, fly ? "train" : "plane"),
-          ]).then(([a, b]) =>
-            combine(a, b, via[0]).map((r) => ({
-              ...r,
-              via: via[2][0].toUpperCase() + via[2].slice(1),
-            })),
-          ),
-        );
-      }
+      for (const via of hubs)
+        if (via[0] && ![x[0], y[0]].includes(via[0])) {
+          const airFirst = input.airFirst ?? (start[0] !== 39 && end[0] === 39);
+          const fly = leg === "out" ? airFirst : !airFirst;
+          tasks.push(
+            Promise.all([
+              route(leg, date, x, via, fly ? "plane" : "train"),
+              route(leg, date, via, y, fly ? "train" : "plane"),
+            ]).then(([a, b]) =>
+              combine(a, b, via[0]).map((r) => ({
+                ...r,
+                via: via[2][0].toUpperCase() + via[2].slice(1),
+              })),
+            ),
+          );
+        }
       for (const mode of ["train", "plane"])
         if (input[mode])
           tasks.push(
@@ -277,26 +311,29 @@ async function find(input, signal) {
           );
     }
   }
-  const slug = cities[end[2]]?.[1];
+  const slug = abroad[end[0]] || cities[end[2]]?.[1] || end[1];
   if (input.hotel && slug && depart < back) {
     const url =
-      "https://101hotels.com/main/cities/" +
+      "https://101hotels.com/" +
+      (slug.includes("/") ? "" : "main/cities/") +
       slug +
       "?in=" +
       ru(depart) +
       "&out=" +
       ru(back) +
       "&adults=1&children=";
-    tasks.push(get(url).then((h) => hotels(h, depart, back, slug)));
+    tasks.push(
+      get(url).then((h) => hotels(h, depart, back, slug, input.location)),
+    );
   }
   if (!tasks.length) {
     if (!end[0])
       throw Error(
-        "Город назначения пока не поддерживается. Уточните город в фильтрах.",
+        "Город назначения не найден. Проверьте название, регион и соединение.",
       );
     if ((input.train || input.plane) && !start[0])
       throw Error(
-        "Город отправления пока не поддерживается. Уточните город в фильтрах.",
+        "Не удалось найти город отправления. Проверьте название и соединение.",
       );
     if (start[0] === end[0]) throw Error("Для поездки выберите разные города.");
     throw Error(
