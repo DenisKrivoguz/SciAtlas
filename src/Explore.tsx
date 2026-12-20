@@ -1811,7 +1811,7 @@ function TripEditor({ x }: { x: Entry }) {
                 list={filterId + "-via"}
                 aria-label="Город пересадки"
                 placeholder={
-                  automaticHub ? "Авто · Краснодар, Сочи" : "Город пересадки"
+                  automaticHub ? "Краснодар, Сочи" : "Город пересадки"
                 }
                 value={t.via || ""}
                 onChange={(e) => setT("via", e.target.value)}
