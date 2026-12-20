@@ -547,6 +547,10 @@ function App() {
     [msg, message] = useState(""),
     [status, info] = useState(""),
     [error, warn] = useState("");
+  const live = useRef(new Set<string>());
+  const initialIDs = useRef(new Set<string>());
+  const [newCount, setNewCount] = useState(0),
+    [details, setDetails] = useState("");
   const [searchStart, startTime] = useState(0),
     [found, setFound] = useState(0);
   useDrawerGesture(api.platform === "android", small, collapse);
@@ -660,7 +664,7 @@ function App() {
       try {
         const rows = await api.refreshEvents(criteria);
         if (disposed || db.settings.refresh === "off") return;
-        if (rows.length) addResults(group, rows, criteria);
+        if (rows.length) addResults(group, rows, criteria, undefined, true);
         patch({ settings: { ...db.settings, [key]: day() } });
       } catch {
         refreshed.current.delete(group);
@@ -700,8 +704,28 @@ function App() {
   useEffect(() => {
     api.progress((value) => {
       if (typeof value === "string") info(value);
-      else if (value.items && kinds.includes(value.group))
-        setFound(addResults(value.group, value.items, value.criteria));
+      else if (value.queued && !value.background)
+        setDetails(value.details + "/" + value.queued);
+      else if (value.items && kinds.includes(value.group)) {
+        if (value.background) {
+          if (db.settings.refresh !== "off")
+            addResults(
+              value.group,
+              value.items,
+              value.criteria,
+              undefined,
+              true,
+            );
+          return;
+        }
+        const ids = live.current;
+        addResults(value.group, value.items, value.criteria, ids);
+        const current = db.entries.filter((x) => ids.has(x.id) && !x.dismissed);
+        setFound(current.length);
+        setNewCount(
+          current.filter((x) => !initialIDs.current.has(x.id)).length,
+        );
+      }
     });
   }, []);
   useEffect(() => {
@@ -806,6 +830,10 @@ function App() {
       }
     }
     startTime(mode === "search" ? Date.now() : 0);
+    live.current = new Set();
+    initialIDs.current = new Set(db.entries.map((x) => x.id));
+    setNewCount(0);
+    setDetails("");
     setFound(0);
     job(
       {
@@ -885,7 +913,9 @@ function App() {
             {status || busy}
             {searchStart > 0 && (
               <small>
-                Найдено {found} · <SearchTime start={searchStart} />
+                Найдено {found} · новых {newCount}
+                {details && " · карточки " + details} ·{" "}
+                <SearchTime start={searchStart} />
               </small>
             )}
           </span>

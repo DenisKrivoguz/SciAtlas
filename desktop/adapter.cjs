@@ -85,6 +85,10 @@ function adapt(data, input, job) {
     .filter((x) => x && typeof x.title === "string")
     .map((x) => {
       const doc = x.documentAnalysis || {};
+      const publication =
+        input.group === "events"
+          ? require("./publication.cjs").publication(txt(x.evidence))
+          : {};
       const fees = array(x.fees)
         .map((f) =>
           [txt(f.category), txt(f.amount)].filter(Boolean).join(" · "),
@@ -153,7 +157,17 @@ function adapt(data, input, job) {
             })
           : "",
         fees: fees.join("\n") || txt(x.fees) || x.fee,
-        indexing: indices.join("\n") || txt(x.indexing),
+        indexing: [
+          ...new Set(
+            [...indices, txt(x.indexing), publication.indexing]
+              .filter(Boolean)
+              .join("\n")
+              .split("\n"),
+          ),
+        ].join("\n"),
+        indexHistory: txt(x.indexHistory) || publication.indexHistory,
+        ieeeRole: txt(x.ieeeRole) || publication.ieeeRole,
+        xploreStatus: txt(x.xploreStatus) || publication.xploreStatus,
         journals: array(x.selectedJournals)
           .map((i) => [txt(i.title), txt(i.terms)].filter(Boolean).join(" · "))
           .join("\n"),

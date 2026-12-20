@@ -4,6 +4,13 @@ const { matchEventTopics } = require("./catalog.cjs");
 const langs = new Intl.DisplayNames("en", { type: "region" });
 const sources = [
   ["AM", "https://www.ysu.am/en/conferences", "YSU"],
+  ["KZ", "https://uranconference.kz/ru", "Казатомпром"],
+  ["KZ", "https://iness.kz/ru/iness-2027-3/", "Nazarbayev University"],
+  [
+    "KZ",
+    "https://ieconom.kz/index.php/conference-75-2027/",
+    "Институт экономики КН МНВО РК",
+  ],
   ["KZ", "https://decai.almau.edu.kz/", "AlmaU"],
   ["UZ", "https://set.tstu.uz/", "Tashkent State Transport University"],
   [
@@ -134,6 +141,31 @@ function parse(html, sourceUrl, organizer, code, input) {
     const t = d(html).slice(0, 10000),
       title = d(html.match(/<title[^>]*>([^<]+)/i)?.[1]);
     let m;
+    if (code === "KZ" && /Алматы/i.test(t) && organizer !== "AlmaU") {
+      const stamp = t.match(
+        /(?:[сС] |состоится |ДАТА )(\d{1,2})(?:(?: по |[–—-])(\d{1,2}))? ([а-я]+) (20\d\d) год/,
+      );
+      const name =
+        t.match(/конференция «\s*([^»]{12,160})\s*»/i)?.[1]?.trim() ||
+        t
+          .match(/Международной конференции (по [^(]+\(INESS-20\d\d\))/i)?.[1]
+          ?.replace(/^по /, "Конференция по ") ||
+        t.match(
+          /Международная конференция (.{10,140}?) Международная научно/i,
+        )?.[1];
+      if (stamp && name) {
+        const month =
+          "января февраля марта апреля мая июня июля августа сентября октября ноября декабря"
+            .split(" ")
+            .indexOf(stamp[3]) + 1;
+        const iso = (n) =>
+          [stamp[4], String(month).padStart(2, "0"), n.padStart(2, "0")].join(
+            "-",
+          );
+        if (month)
+          push(name, iso(stamp[1]), stamp[2] ? iso(stamp[2]) : "", "Алматы", t);
+      }
+    }
     if (
       code === "KZ" &&
       (m = t.match(/Алматы, Казахстан · (\d+) ([а-я]+) (20\d\d)/i))
@@ -185,7 +217,7 @@ function parse(html, sourceUrl, organizer, code, input) {
   return out;
 }
 async function international(input, signal, page, accept) {
-  if (!input.countries.some((c) => c !== "RU")) return;
+  if (!input.countries.length) return;
   const list = sources.filter(([c]) => input.countries.includes(c));
   list.push(["", "https://www.iahr.org/index/events", "IAHR"]);
   for (

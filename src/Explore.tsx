@@ -14,6 +14,7 @@ import {
   CollapsibleContent,
 } from "@/components/ui/collapsible";
 import { affinity } from "../desktop/topicMatch.cjs";
+import { inRub } from "../desktop/exchange.cjs";
 import { point } from "../desktop/places.cjs";
 import {
   params,
@@ -25,6 +26,7 @@ import {
   rostov,
 } from "./tripPlan";
 import {
+  Undo2,
   TrainFront,
   Hotel,
   Route,
@@ -209,6 +211,8 @@ export function Explore({ group }: { group: Kind }) {
 
   const stored = db.entries.filter((x) => x.group === group);
   const entries = stored.filter((x) => {
+    if (group === "events" && view === "removed") return x.dismissed;
+    if (x.dismissed) return false;
     if (view === "star") return x.star;
     if (view === "all" && group !== "events") return true;
     if (group === "events" && view !== "all") {
@@ -289,9 +293,11 @@ export function Explore({ group }: { group: Kind }) {
     .filter(
       (x) =>
         !base ||
-        (base === "IEEE Xplore"
-          ? eventCodes(x).includes(base)
-          : x.indexing?.toLowerCase().includes(base.toLowerCase())),
+        (base === "IEEE"
+          ? eventCodes(x).includes("IEEE")
+          : eventCodes(x)
+              .split(" · ")
+              .includes(base === "Web of Science" ? "WoS" : base)),
     )
     .filter(
       (x) =>
@@ -332,7 +338,7 @@ export function Explore({ group }: { group: Kind }) {
     }
     filters.current?.hidePopover();
     filterButton.current?.closest(".scroll")?.scrollTo({ top: 0 });
-    setView("matching");
+    if (view !== "all" && view !== "related") setView("matching");
     chooseAgency("");
     pick("");
     setBase("");
@@ -744,6 +750,15 @@ export function Explore({ group }: { group: Kind }) {
             <ToggleGroupItem value="star" aria-label="Избранное">
               <Bookmark />
             </ToggleGroupItem>
+            {(view === "removed" || stored.some((x) => x.dismissed)) && (
+              <ToggleGroupItem
+                value="removed"
+                aria-label="Удалённые"
+                title="Удалённые"
+              >
+                <Trash2 />
+              </ToggleGroupItem>
+            )}
           </ToggleGroup>
         ) : (
           <select
@@ -758,7 +773,7 @@ export function Explore({ group }: { group: Kind }) {
           </select>
         )}
         <Badge variant="secondary">{shown.length}</Badge>
-        {group === "events" && entries.length > 0 && (
+        {group === "events" && view !== "removed" && entries.length > 0 && (
           <select
             aria-label="Индексация"
             className="agencySelect"
@@ -766,11 +781,17 @@ export function Explore({ group }: { group: Kind }) {
             onChange={(e) => setBase(e.target.value)}
           >
             <option value="">Все издания</option>
-            {["РИНЦ", "ВАК", "Scopus", "Web of Science", "IEEE Xplore"].map(
-              (n) => (
-                <option key={n}>{n}</option>
-              ),
-            )}
+            {[
+              "РИНЦ",
+              "ВАК",
+              "Scopus",
+              "Web of Science",
+              "IEEE",
+              "IEEE Xplore",
+              "EI",
+            ].map((n) => (
+              <option key={n}>{n}</option>
+            ))}
           </select>
         )}
         {group === "funds" && agencies.length > 1 && (
@@ -835,12 +856,15 @@ export function Explore({ group }: { group: Kind }) {
       ) : (
         <Rows
           items={shown}
+          dismissible={group === "events"}
           empty={
-            view === "star"
-              ? "В избранном пока пусто"
-              : stored.length
-                ? "По этим условиям совпадений нет"
-                : "Здесь появятся найденные объявления"
+            view === "removed"
+              ? "Нет удалённых конференций"
+              : view === "star"
+                ? "В избранном пока пусто"
+                : stored.length
+                  ? "По этим условиям совпадений нет"
+                  : "Здесь появятся найденные объявления"
           }
         />
       )}
@@ -852,117 +876,218 @@ function listDate(value: string) {
     return value.split("-").reverse().join(".");
   return pretty(value);
 }
+function ResultAction({ x, active, reveal, enabled, children }: any) {
+  const start = React.useRef<any>(null);
+  const block = React.useRef(false);
+  const timer = React.useRef<any>(null);
+  const clear = () => {
+    clearTimeout(timer.current);
+    start.current = null;
+  };
+  React.useEffect(() => clear, []);
+  if (!enabled) return children;
+  const title = x.dismissed ? "Восстановить" : "Удалить из найденных";
+  const hide = () => {
+    change(x.id, { dismissed: !x.dismissed });
+    reveal("");
+  };
+  return (
+    <div
+      className="resultAction"
+      data-open={active}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") reveal("");
+        if (e.key === "Delete" || e.key === "Backspace") {
+          e.preventDefault();
+          reveal(x.id);
+        }
+      }}
+    >
+      <div
+        className="resultSwipe"
+        onContextMenu={(e) => {
+          e.preventDefault();
+          clear();
+          reveal(x.id);
+        }}
+        onPointerDown={(e) => {
+          clear();
+          block.current = false;
+          if (!e.isPrimary || e.button !== 0) return;
+          start.current = { x: e.clientX, y: e.clientY };
+          timer.current = setTimeout(() => {
+            if (start.current) {
+              block.current = true;
+              reveal(x.id);
+            }
+          }, 520);
+        }}
+        onPointerCancel={clear}
+        onPointerMove={(e) => {
+          if (!start.current) return;
+          const dx = e.clientX - start.current.x,
+            dy = e.clientY - start.current.y;
+          if (Math.abs(dx) + Math.abs(dy) > 9) clearTimeout(timer.current);
+          if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
+            clear();
+            return;
+          }
+          if (Math.abs(dx) > 40 && Math.abs(dx) > 1.5 * Math.abs(dy)) {
+            block.current = true;
+            reveal(dx < 0 ? x.id : "");
+            clear();
+          }
+        }}
+        onPointerUp={clear}
+        onPointerLeave={(e) => {
+          if (e.pointerType === "mouse") clear();
+        }}
+        onClickCapture={(e) => {
+          if (block.current || (active && !x.dismissed)) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (!block.current) reveal("");
+            block.current = false;
+          }
+        }}
+      >
+        {children}
+      </div>
+      <div className="resultTrash">
+        <Button
+          size="icon-lg"
+          variant={x.dismissed ? "secondary" : "destructive"}
+          title={title}
+          aria-label={title + " · " + x.title}
+          onClick={hide}
+        >
+          {x.dismissed ? <Undo2 /> : <Trash2 />}
+        </Button>
+      </div>
+    </div>
+  );
+}
 export function Rows({
   items,
   picked,
+  dismissible = false,
   choose,
   empty = "Здесь пока пусто",
 }: any) {
   const { open } = useUI();
+  const [exposed, reveal] = useState("");
   return items.length ? (
     <div className="list">
       {items.map((x: Entry) => (
-        <div
-          className={"row entry " + (x.id === picked ? "picked" : "")}
+        <ResultAction
+          enabled={dismissible}
           key={x.id}
+          x={x}
+          active={!!x.dismissed || x.id === exposed}
+          reveal={reveal}
         >
-          <button
-            className="plain grow min-w-0"
-            onClick={() => (choose ? choose(x.id) : open(x.id))}
+          <div
+            className={"row entry " + (x.id === picked ? "picked" : "")}
+            key={x.id}
           >
-            <span
-              title={x.changed ? "Данные изменились" : x.read ? "" : "Новое"}
-              className={"dot " + (x.read ? "read" : "")}
-            />
-            <span className="grow min-w-0">
-              <b
-                title={
-                  x.group === "events"
-                    ? [...new Set(Object.values(eventNames(x)))]
-                        .filter(Boolean)
-                        .join("\n")
-                    : x.title
-                }
-              >
-                {shortTitle(displayTitle(x))}
-              </b>
-              {x.group === "events" ? (
-                <small className="searchMeta">
-                  <span className="venueShort" title={x.venue || x.place}>
-                    {where(x)}
-                  </span>
-                  {organizer(x) && organizer(x).length < 21 && (
-                    <span title={x.host}>{organizer(x)}</span>
-                  )}
-                  {participation(x.attendance) && (
-                    <span title={x.attendance}>
-                      {participation(x.attendance)}
+            <button
+              className="plain grow min-w-0"
+              onClick={() => (choose ? choose(x.id) : open(x.id))}
+            >
+              <span
+                title={x.changed ? "Данные изменились" : x.read ? "" : "Новое"}
+                className={"dot " + (x.read ? "read" : "")}
+              />
+              <span className="grow min-w-0">
+                <b
+                  title={
+                    x.group === "events"
+                      ? [...new Set(Object.values(eventNames(x)))]
+                          .filter(Boolean)
+                          .join("\n")
+                      : x.title
+                  }
+                >
+                  {shortTitle(displayTitle(x))}
+                </b>
+                {x.group === "events" ? (
+                  <small className="searchMeta">
+                    <span className="venueShort" title={x.venue || x.place}>
+                      {where(x)}
                     </span>
-                  )}
-                  {briefCost(x.fees) && (
-                    <span title={x.fees}>{briefCost(x.fees)}</span>
-                  )}
-                </small>
-              ) : (
-                <small>
-                  {[
-                    x.group === "funds"
-                      ? agency(x) === "Другие"
-                        ? x.host
-                        : agency(x)
-                      : x.kind,
-                    where(x),
-                    x.attendance,
-                    x.group === "funds" ? x.fees : x.hostShort || x.host,
-                  ]
-                    .map(concise)
-                    .filter(Boolean)
-                    .join(" · ")}
-                </small>
-              )}
-              {choose && x.deadline && (
-                <small className={x.deadline < day() ? "closed" : ""}>
-                  {x.deadline < day()
-                    ? "Приём закрыт"
-                    : "До " + listDate(x.deadline)}
-                </small>
-              )}
-            </span>
-            {!choose && (
-              <span className="date" title={x.indexing}>
-                <strong>
-                  {x.application?.stage ||
-                    listDate(x.start) ||
-                    (x.group === "events" ? "" : x.kind)}
-                </strong>
-                {x.deadline && (
+                    {organizer(x) && organizer(x).length < 21 && (
+                      <span title={x.host}>{organizer(x)}</span>
+                    )}
+                    {participation(x.attendance) && (
+                      <span title={x.attendance}>
+                        {participation(x.attendance)}
+                      </span>
+                    )}
+                    {briefCost(x.fees) && (
+                      <span title={x.fees}>{briefCost(x.fees)}</span>
+                    )}
+                  </small>
+                ) : (
+                  <small>
+                    {[
+                      x.group === "funds"
+                        ? agency(x) === "Другие"
+                          ? x.host
+                          : agency(x)
+                        : x.kind,
+                      where(x),
+                      x.attendance,
+                      x.group === "funds" ? x.fees : x.hostShort || x.host,
+                    ]
+                      .map(concise)
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </small>
+                )}
+                {choose && x.deadline && (
                   <small className={x.deadline < day() ? "closed" : ""}>
                     {x.deadline < day()
                       ? "Приём закрыт"
                       : "До " + listDate(x.deadline)}
                   </small>
                 )}
-                {eventCodes(x) && (
-                  <small
-                    className="indexCodes"
-                    title={[x.indexing, x.xploreStatus, x.ieeeRole]
-                      .filter(Boolean)
-                      .join("\n")}
-                  >
-                    {eventCodes(x)}
-                  </small>
-                )}
               </span>
-            )}
-          </button>
-          <button
-            className={"plain " + (x.star ? "blue" : "")}
-            title={x.star ? "Убрать из избранного" : "Сохранить"}
-            onClick={() => change(x.id, { star: !x.star })}
-          >
-            <Bookmark fill={x.star ? "currentColor" : "none"} />
-          </button>
-        </div>
+              {!choose && (
+                <span className="date" title={x.indexing}>
+                  <strong>
+                    {x.application?.stage ||
+                      listDate(x.start) ||
+                      (x.group === "events" ? "" : x.kind)}
+                  </strong>
+                  {x.deadline && (
+                    <small className={x.deadline < day() ? "closed" : ""}>
+                      {x.deadline < day()
+                        ? "Приём закрыт"
+                        : "До " + listDate(x.deadline)}
+                    </small>
+                  )}
+                  {eventCodes(x) && (
+                    <small
+                      className="indexCodes"
+                      title={[x.indexing, x.xploreStatus, x.ieeeRole]
+                        .filter(Boolean)
+                        .join("\n")}
+                    >
+                      {eventCodes(x)}
+                    </small>
+                  )}
+                </span>
+              )}
+            </button>
+            <button
+              className={"plain " + (x.star ? "blue" : "")}
+              title={x.star ? "Убрать из избранного" : "Сохранить"}
+              onClick={() => change(x.id, { star: !x.star })}
+            >
+              <Bookmark fill={x.star ? "currentColor" : "none"} />
+            </button>
+          </div>
+        </ResultAction>
       ))}
     </div>
   ) : (
@@ -1044,10 +1169,13 @@ export function Detail({
 }) {
   const { run, busy, toast } = useUI();
   React.useEffect(() => {
-    if (x.group !== "events" || !x.source?.startsWith("https:")) return;
+    if (x.group !== "events" || !/^https?:\/\//i.test(x.source)) return;
     const source = x.source;
     api
-      .eventFacts({ source, references: x.references || [] })
+      .eventFacts({
+        source: source.replace(/^http:/i, "https:"),
+        references: x.references || [],
+      })
       .then((f) => {
         const item = db.entries.find((y) => y.id === x.id);
         if (!item || item.source !== source) return;
@@ -1064,6 +1192,9 @@ export function Detail({
           "languages",
           "attendance",
           "indexing",
+          "indexHistory",
+          "xploreStatus",
+          "ieeeRole",
           "submission",
           "venue",
           "email",
@@ -1083,6 +1214,15 @@ export function Detail({
           item.trip.to === (item.city || item.place)
         )
           update.trip = { ...item.trip, location: f.location };
+        if (f.indexing)
+          update.indexing = [
+            ...new Set(
+              [item.indexing, f.indexing]
+                .join("\n")
+                .split("\n")
+                .filter(Boolean),
+            ),
+          ].join("\n");
         if (f.dates?.length)
           update.dates = [
             ...new Map(
@@ -1556,6 +1696,11 @@ function Price({ o }) {
         : o.amount
           ? (o.estimate ? "≈ " : "от ") + cost(o.amount, o.currency)
           : "Цена неизвестна"}
+      {o.original && (
+        <small className="sourcePrice">
+          {cost(o.original, o.originalCurrency)}
+        </small>
+      )}
     </span>
   );
 }
@@ -1583,6 +1728,30 @@ function coachLabel(o, c) {
   const rail = option.parts.find((p) => p.category === "Поезд");
   return c + " · поезд " + (rail.estimate ? "≈ " : "от ") + cost(rail.amount);
 }
+let rateTask: Promise<any> | undefined;
+function useRates(required: boolean) {
+  React.useEffect(() => {
+    if (!required) return;
+    function refresh() {
+      if (db.exchange?.checked === day() || rateTask || document.hidden) return;
+      rateTask = api
+        .exchange()
+        .then((fx) => patch({ exchange: { ...fx, checked: day() } }))
+        .catch(() => {})
+        .finally(() => {
+          rateTask = undefined;
+        });
+    }
+    refresh();
+    const timer = setInterval(refresh, 60 * 60 * 1000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [required]);
+  return db.exchange;
+}
 function TripEditor({ x }: { x: Entry }) {
   const { busy, run, toast, routes, queuedTrip } = useUI(),
     t = x.trip;
@@ -1596,9 +1765,14 @@ function TripEditor({ x }: { x: Entry }) {
     toggle = React.useRef<HTMLButtonElement>(null);
   const [unfold, setUnfold] = useState("");
   const classes: string[] = fields.train ? t.classes || [] : [];
+  const foreign = plan?.options?.some(
+    (o) => !o.stale && o.currency && o.currency !== "RUB" && o.amount,
+  );
+  const fx = useRates(!!foreign);
   const options = (plan?.options || [])
     .map((o) => withCoach(o, classes, plan.coaches?.[o.id]))
-    .filter(Boolean);
+    .filter(Boolean)
+    .map((o) => inRub(o, fx));
   const selected = (o) =>
     plan?.selected?.[o.leg] === o.id &&
     (!plan.coaches?.[o.id] || plan.coaches[o.id] === o.coach);
@@ -1987,6 +2161,23 @@ function TripEditor({ x }: { x: Entry }) {
               })}
             </small>
           </div>
+          {foreign && (
+            <small className="exchangeDate">
+              {options.some((o) => o.original) && (
+                <>
+                  Курс ЦБ РФ на {pretty(fx?.date || "")}
+                  {fx?.checked !== day() ? " · сохранённый" : ""}
+                </>
+              )}
+              {options.some(
+                (o) =>
+                  o.currency && o.currency !== "RUB" && o.amount && !o.stale,
+              ) &&
+                (options.some((o) => o.original)
+                  ? " · Для части цен курс недоступен"
+                  : "Курс ЦБ РФ недоступен")}
+            </small>
+          )}
           {hiddenSelection && (
             <small role="status">
               Выбранный вагон недоступен или скрыт фильтром. Проверьте выбор.
@@ -2129,7 +2320,8 @@ function TripEditor({ x }: { x: Entry }) {
                     </small>
                     <button
                       disabled={
-                        !costed.some((o) => !o.currency || o.currency === "RUB")
+                        !costed.length ||
+                        costed.some((o) => o.currency && o.currency !== "RUB")
                       }
                       onClick={() => {
                         const expenses = { ...t.expenses };
@@ -2143,7 +2335,9 @@ function TripEditor({ x }: { x: Entry }) {
                           );
                         if (transport.length)
                           expenses["Проезд"] = String(
-                            transport.reduce((a, b) => a + b.amount, 0),
+                            Math.round(
+                              transport.reduce((a, b) => a + b.amount, 0) * 100,
+                            ) / 100,
                           );
                         if (hotel)
                           expenses["Проживание"] = String(hotel.amount);

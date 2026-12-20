@@ -209,6 +209,21 @@ async function page(url, signal) {
   if (!r.ok) throw Error("Источник недоступен");
   return (await r.text()).slice(0, 2000000);
 }
+function candidateURL(url, query = "") {
+  try {
+    const host = new URL(url).hostname.toLowerCase().replace(/\.$/, "");
+    if (
+      /(^|\.)(bing\.com|alice\.yandex\.ru|alisa\.yandex\.ru|google\.com|ya\.ru|zhihu\.com|quora\.com|tripadvisor\.[a-z.]+|reddit\.com|pinterest\.com|baidu\.com|youtube\.com|facebook\.com|instagram\.com|wikipedia\.org)$/i.test(
+        host,
+      )
+    )
+      return false;
+    const site = query.match(/(?:^|\s)site:([a-z0-9.-]+)/i)?.[1]?.toLowerCase();
+    return !site || host === site || host.endsWith("." + site);
+  } catch {
+    return false;
+  }
+}
 async function rss(query, signal) {
   const u = new URL("https://www.bing.com/search");
   u.search = new URLSearchParams({
@@ -232,14 +247,7 @@ async function rss(query, signal) {
         summary: field("description").slice(0, 460),
       };
     })
-    .filter(
-      (x) =>
-        x.url &&
-        x.title &&
-        !/(^|\.)(bing\.com|alice\.yandex\.ru|alisa\.yandex\.ru|google\.com|ya\.ru)$/i.test(
-          new URL(x.url).hostname,
-        ),
-    );
+    .filter((x) => x.url && x.title && candidateURL(x.url, query));
 }
 function direct(url, html) {
   const rows = [];
@@ -402,8 +410,22 @@ async function retrieve(job, input, signal) {
     [...words, ...localTerms].filter((w) =>
       (r.title + " " + r.summary).toLowerCase().includes(w),
     ).length;
-  const buckets = results.map((r) =>
-    r.status === "fulfilled" ? r.value.sort((a, b) => score(b) - score(a)) : [],
+  const buckets = results.map((r, i) =>
+    r.status === "fulfilled"
+      ? r.value
+          .filter((x) => {
+            if (input.group !== "events" || i < directResults.length)
+              return true;
+            const text = x.title + " " + x.summary;
+            return (
+              !!require("./discover.cjs").kindOf(text) ||
+              /call for papers|\bCFP\b|征文|ақпараттық хат|чтения|информационное письмо|IEEE/i.test(
+                text,
+              )
+            );
+          })
+          .sort((a, b) => score(b) - score(a))
+      : [],
   );
   const out = [];
   const count = Math.max(0, ...buckets.map((b) => b.length));
@@ -419,6 +441,8 @@ async function retrieve(job, input, signal) {
     : out;
 }
 function eligible(row, job, input) {
+  if (input.group === "events" && row.source && !candidateURL(row.source))
+    return false;
   if (
     input.group === "events" &&
     input.topics?.length &&
@@ -546,12 +570,6 @@ function details(body) {
     )
       ? "Бесплатно"
       : "";
-  const indexing =
-    /внесением в базу данных РИНЦ|(?:материалы|сборник)[^.]{0,80}(?:включ[её]н|внес[её]н)[^.]{0,40}РИНЦ/i.test(
-      body,
-    )
-      ? "РИНЦ · заявлено организатором"
-      : "";
   const journal = body.match(
     /отобранные[^.]{0,100}предложены для публикации в журнале «([^»]+)»/i,
   )?.[1];
@@ -561,7 +579,10 @@ function details(body) {
     languages,
     attendance: parsed.attendance,
     fees: parsed.fees || fees,
-    indexing: parsed.indexing || indexing,
+    indexing: parsed.indexing,
+    indexHistory: parsed.indexHistory,
+    xploreStatus: parsed.xploreStatus,
+    ieeeRole: parsed.ieeeRole,
     journals: journal ? "Избранные статьи · " + journal : "",
   };
 }
@@ -761,6 +782,13 @@ async function supplements(input, signal, emit = () => {}, missed = []) {
     accept,
   );
   const venues = require("./venues.cjs");
+  const calls = require("./calls.cjs").calls(
+    input,
+    signal,
+    page,
+    accept,
+    missed,
+  );
   const reviews = venues.openReview(input, signal, page, accept).catch(() => {
     if (!signal.aborted) missed.push("OpenReview");
   });
@@ -811,7 +839,7 @@ async function supplements(input, signal, emit = () => {}, missed = []) {
         .catch(() => {});
     }
   });
-  await Promise.all([...workers, abroad, reviews]);
+  await Promise.all([...workers, abroad, reviews, calls]);
   signal.throwIfAborted();
   return acc;
 }
@@ -827,6 +855,7 @@ module.exports = {
   faculty,
   supplements,
   calendarCards,
+  candidateURL,
   calendarPages,
   conferencePage,
   institute,

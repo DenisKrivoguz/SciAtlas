@@ -117,6 +117,7 @@ app.whenReady().then(() => {
   require("./runtime.cjs").configure(app.getPath("userData"));
   handle("profile", require("./profiles.cjs").profiles);
   let checking = false;
+  handle("exchange", () => require("./exchange.cjs").exchange());
   handle("refreshTrip", (input) =>
     require("./travel.cjs").find(input, AbortSignal.timeout(26000)),
   );
@@ -124,24 +125,21 @@ app.whenReady().then(() => {
     if (checking) return [];
     checking = true;
     try {
-      const search = require("./search.cjs"),
-        { adapt } = require("./adapter.cjs");
       const criteria =
         input.group === "funds"
           ? input
           : { ...input, group: "events", region: "", extra: "" };
-      const rows = await search.supplements(
+      const events = [];
+      await engine.directStream(
         criteria,
         new AbortController().signal,
+        events,
+        [],
+        (m) => {
+          if (win && !win.isDestroyed())
+            win.webContents.send("progress", { ...m, background: true });
+        },
       );
-      const events = engine.clean({
-        items: adapt({ items: rows }, criteria, { code: "RU" }),
-      });
-      if (criteria.group === "events")
-        await require("./facts.cjs").enrich(
-          events,
-          new AbortController().signal,
-        );
       return events;
     } finally {
       checking = false;

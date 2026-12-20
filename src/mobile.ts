@@ -23,7 +23,7 @@ export function useDrawerGesture(
       if (
         !(e.target instanceof Element) ||
         e.target.closest(
-          "input,textarea,select,[contenteditable],.segments,.searchFilters,.offerLine",
+          "input,textarea,select,[contenteditable],.resultAction[data-open=true],.segments,.searchFilters,.offerLine",
         )
       )
         return;

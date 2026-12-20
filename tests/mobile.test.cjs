@@ -203,7 +203,9 @@ test("Android preserves page one if the next Qwen request times out", async (t) 
   assert.ok(
     before >= 0 &&
       before <
-        updates.findIndex((x) => String(x).includes("2/2 · example.org")),
+        updates.findIndex((x) =>
+          String(x).includes("материал 2 · example.org"),
+        ),
   );
 });
 test("Trip planner reports unknown towns instead of pretending there are no tickets", async () => {

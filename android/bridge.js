@@ -1,8 +1,7 @@
-import { run, clean, status } from "../desktop/engine.cjs";
+import { run, directStream, status } from "../desktop/engine.cjs";
+import { exchange } from "../desktop/exchange.cjs";
 import { find } from "../desktop/travel.cjs";
-import { supplements } from "../desktop/search.cjs";
-import { adapt } from "../desktop/adapter.cjs";
-import { enrich, inspect } from "../desktop/facts.cjs";
+import { inspect } from "../desktop/facts.cjs";
 import { profiles } from "../desktop/profiles.cjs";
 import { check } from "../desktop/releases.cjs";
 import { invoke, photo } from "./native.js";
@@ -90,16 +89,21 @@ window.atlas = {
       (g) => g["work-summary"]?.[0]?.title?.title?.value || [],
     );
   },
+  exchange,
   refreshTrip: (input) => find(input, AbortSignal.timeout(26000)),
   refreshEvents: async (input) => {
     const criteria =
       input.group === "funds"
         ? input
         : { ...input, group: "events", region: "", extra: "" };
-    const items = await supplements(criteria, new AbortController().signal);
-    const events = clean({ items: adapt({ items }, criteria, { code: "RU" }) });
-    if (criteria.group === "events")
-      await enrich(events, new AbortController().signal);
+    const events = [];
+    await directStream(
+      criteria,
+      new AbortController().signal,
+      events,
+      [],
+      (m) => report({ ...m, background: true }),
+    );
     return events;
   },
   eventFacts: async ({ source, references }) => {

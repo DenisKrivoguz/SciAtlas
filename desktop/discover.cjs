@@ -82,6 +82,24 @@ function queries(job, input) {
   return [
     ...new Set([
       term + " " + year + " site:" + domain,
+      ...(["KZ", "AM", "UZ", "KG", "BY", "TJ", "AZ", "TM"].includes(code)
+        ? [
+            "научная конференция " +
+              year +
+              " информационное письмо site:" +
+              region,
+            ...tags.map((t) =>
+              [t, "конференция", year, "site:" + region].join(" "),
+            ),
+          ]
+        : []),
+      ...(code === "KZ"
+        ? [
+            "site:enu.kz конференция " + year,
+            "site:nu.edu.kz conference " + year,
+            "site:farabi.university конференция " + year,
+          ]
+        : []),
       ...(channel ? [channel + " " + year + " site:" + region] : []),
       ...native.map((t) => [term, t, year, "site:" + region].join(" ")),
       "site:" + region + " " + term + " " + year + " filetype:pdf",
@@ -121,7 +139,7 @@ const eventKinds = [
   ["Форум", /форум|forum/iu],
   [
     "Конференция",
-    /конференц|conference|会议|hội thảo|hội nghị|գիտաժողով|konferensiya|ประชุมวิชาการ|konferensi/iu,
+    /конференц|conference|大会|会议|hội thảo|hội nghị|գիտաժողով|konferensiya|ประชุมวิชาการ|konferensi/iu,
   ],
 ];
 const kindOf = (s) => eventKinds.find(([, re]) => re.test(s))?.[0];
@@ -201,7 +219,8 @@ async function* expand(rows, signal, input, read = inspect) {
             summary: passage(doc.body, input),
           });
       }
-      if (!seen.has(r.url) && !pages.has(r.url)) pages.set(r.url, r);
+      if (!seen.has(r.url) && !pages.has(r.url) && !data?.docs?.length)
+        pages.set(r.url, r);
     }
     const exact = new Set(structured.map((r) => r.source));
     const pending = [...pages.values()].filter((r) => !exact.has(r.url));

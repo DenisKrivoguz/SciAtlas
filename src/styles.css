@@ -339,7 +339,8 @@ a {
 }
 .filter kbd {
   font:
-    11px "Inter Variable", -apple-system,
+    11px "Inter Variable",
+    -apple-system,
     sans-serif;
 }
 .filter input,
@@ -2373,4 +2374,67 @@ nav .workspaceName svg {
   border-radius: 50%;
   background: var(--blue);
   box-shadow: 0 0 0 2px var(--paper);
+}
+
+.resultAction {
+  position: relative;
+  overflow: hidden;
+}
+.resultSwipe {
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
+  transition: padding-right 0.16s ease;
+}
+.resultTrash {
+  display: flex;
+  position: absolute;
+  inset: 0 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  transform: translateX(100%);
+  transition: transform 0.16s ease;
+  pointer-events: none;
+}
+.resultAction[data-open="true"] .resultSwipe,
+.resultAction:has(.resultTrash :focus-visible) .resultSwipe {
+  padding-right: 52px;
+}
+.resultAction[data-open="true"] .resultTrash,
+.resultAction:has(.resultTrash :focus-visible) .resultTrash {
+  transform: none;
+  pointer-events: auto;
+}
+@media (hover: hover) and (pointer: fine) {
+  .resultAction {
+    padding-right: 46px;
+  }
+  .resultAction .resultTrash {
+    transform: none;
+    pointer-events: auto;
+    opacity: 0;
+  }
+  .resultAction:hover .resultTrash,
+  .resultAction:focus-within .resultTrash,
+  .resultAction[data-open="true"] .resultTrash {
+    opacity: 1;
+  }
+  .resultAction[data-open="true"] .resultSwipe,
+  .resultAction:has(.resultTrash :focus-visible) .resultSwipe {
+    padding-right: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .resultSwipe,
+  .resultTrash {
+    transition: none;
+  }
+}
+.tripOffers .offerCost .fare .sourcePrice,
+.fare .sourcePrice,
+.exchangeDate {
+  display: block;
+  color: var(--sub);
+  font-weight: 400;
+  font-size: 11px;
 }

@@ -115,6 +115,9 @@ function attach(parsed, page) {
       .map((x) => ({
         ...x,
         matchedTopics: [],
+        indexing: "",
+        ieeeRole: "",
+        xploreStatus: "",
         theme: "",
         source: page.url,
         sourceUrl: page.url,
@@ -129,7 +132,12 @@ function candidates(results, input, seen) {
   const query = input.q?.trim().toLowerCase();
   const ranked = [];
   for (const page of results) {
-    if (!page.url || seen.has(page.url)) continue;
+    if (
+      !page.url ||
+      seen.has(page.url) ||
+      !require("../desktop/search.cjs").candidateURL(page.url)
+    )
+      continue;
     if (
       /^https?:\/\/(?:www\.)?(?:bing\.com|(?:alisa|alice)\.yandex\.ru|google\.com|ya\.ru)(?:\/|$)/i.test(
         page.url,

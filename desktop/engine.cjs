@@ -37,6 +37,7 @@ const fields = [
   "deadline",
   "fees",
   "indexing",
+  "indexHistory",
   "terms",
   "source",
   "apply",
@@ -118,6 +119,61 @@ const actions = {
   trip: "Учитывай флаги запроса. При plane=false исключи самолёты, train=false исключи поезда, hotel=false исключи отели, direct=true исключи пересадки. Если передан список classes, ищи ж/д тарифы только для этих классов вагона. В quote укажи выдержку с одним классом и его ценой. Поле via задаёт дополнительный вариант маршрута, не подменяй весь маршрут одним его участком. Найди реальные предложения для одного пассажира по указанным датам, туда и обратно отдельно, и размещение за весь срок. Предпочитай Яндекс Путешествия, Ozon Travel, перевозчиков и сайты гостиниц. Нужны конкретные датированные предложения, ссылки с заполненным маршрутом или отелем. Только рубли. Не используй главные страницы и общие справочники. Если нет тарифа, не придумывай. Учитывай багаж и пересадки. Ничего не бронируй.",
   chat: "Ответь на последний вопрос с учётом истории. Расшифруй основания и предложи практический следующий шаг.",
 };
+// Do not queue an entire country's catalogue behind a page or a local model.
+// Send every new batch first. Detail workers send changed records only.
+async function directStream(input, signal, items, unavailable, progress) {
+  const deferred = [],
+    seen = new Set();
+  let enriching = Promise.resolve(),
+    checked = 0;
+  const send = (rows) => {
+    if (!rows.length || signal.aborted) return;
+    merge(items, rows);
+    progress({
+      group: input.group,
+      criteria: input,
+      items: rows,
+      incremental: true,
+    });
+  };
+  const enrich = async () => {
+    while (deferred.length && !signal.aborted) {
+      const batch = deferred.splice(0, 9);
+      const before = new Map(batch.map((x) => [x, JSON.stringify(x)]));
+      await require("./facts.cjs").enrich(batch, signal, (r) => {
+        if (before.get(r) !== JSON.stringify(r)) send([r]);
+      });
+      checked += batch.length;
+      if (!signal.aborted) progress({ details: checked, queued: seen.size });
+    }
+  };
+  try {
+    await search.supplements(
+      input,
+      signal,
+      (rows) => {
+        const batch = clean({
+          items: adapt({ items: rows }, input, { code: "RU" }),
+        });
+        send(batch);
+        if (input.group !== "events") return;
+        for (const x of batch) {
+          const key = x.source + "|" + x.start + "|" + x.title;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          deferred.push({ ...x });
+        }
+        deferred.sort((a, b) => a.start.localeCompare(b.start));
+        if (!signal.aborted) progress({ details: checked, queued: seen.size });
+        enriching = enriching.then(enrich);
+      },
+      unavailable,
+    );
+  } finally {
+    await enriching;
+  }
+  signal.throwIfAborted();
+}
 async function run(task, signal, progress) {
   const { mode, settings, input } = task;
   if (mode === "trip" && !input.assistant) {
@@ -147,21 +203,7 @@ async function run(task, signal, progress) {
     );
     const items = [],
       unavailable = [];
-    await search.supplements(
-      input,
-      signal,
-      (rows) => {
-        merge(
-          items,
-          clean({ items: adapt({ items: rows }, input, { code: "RU" }) }),
-        );
-        progress({ group: input.group, items: [...items], criteria: input });
-      },
-      unavailable,
-    );
-    signal.throwIfAborted();
-    if (!directFunds) await require("./facts.cjs").enrich(items, signal);
-    signal.throwIfAborted();
+    await directStream(input, signal, items, unavailable, progress);
     return { items, missed: ["веб-поиск с ИИ"], unavailable };
   }
   if (!["qwen", "codex"].includes(settings.engine))
@@ -215,38 +257,15 @@ async function run(task, signal, progress) {
     const scanned = new Map();
 
     const unavailable = [];
-    const supplements = search
-      .supplements(
-        input,
-        signal,
-        (rows) => {
-          const direct = clean({
-            items: adapt({ items: rows }, input, { code: "RU" }),
-          });
-          merge(items, direct);
-          if (direct.length)
-            progress({
-              group: input.group,
-              items: [...items],
-              criteria: input,
-            });
-        },
-        unavailable,
-      )
-      .then(async (rows) => {
-        if (!rows.length || input.group !== "events") return;
-        const direct = clean({
-          items: adapt({ items: rows }, input, { code: "RU" }),
-        });
-        await require("./facts.cjs").enrich(direct, signal);
-        if (!signal.aborted) {
-          merge(items, direct);
-          progress({ group: input.group, items: [...items], criteria: input });
-        }
-      })
-      .catch(() => {
-        if (!signal.aborted) unavailable.push("Каталоги");
-      });
+    const supplements = directStream(
+      input,
+      signal,
+      items,
+      unavailable,
+      progress,
+    ).catch(() => {
+      if (!signal.aborted) unavailable.push("Каталоги");
+    });
     async function processJob([i, job]) {
       signal.throwIfAborted();
       const report = (m) =>
@@ -317,7 +336,15 @@ async function run(task, signal, progress) {
               criteria: input,
             });
           report("Сайты и письма");
-          await require("./facts.cjs").enrich(accepted, signal);
+          await require("./facts.cjs").enrich(accepted, signal, (r) => {
+            if (!signal.aborted)
+              progress({
+                group: input.group,
+                criteria: input,
+                incremental: true,
+                items: [r],
+              });
+          });
           if (!ask && !accepted.length && !signal.aborted) {
             report("Повторная проверка вузов");
             const guide =
@@ -336,6 +363,13 @@ async function run(task, signal, progress) {
             const rows = retry.items.filter((r) =>
               search.eligible(r, job, ctx),
             );
+            merge(items, rows);
+            if (rows.length && !signal.aborted)
+              progress({
+                group: input.group,
+                items: [...items],
+                criteria: input,
+              });
             await require("./facts.cjs").enrich(rows, signal);
             result = retry;
           }
@@ -345,7 +379,7 @@ async function run(task, signal, progress) {
           items,
           result.items.filter((r) => search.eligible(r, job, ctx)),
         );
-        if (!signal.aborted && items.length && i < jobs.length - 1)
+        if (!signal.aborted && items.length)
           progress({ group: input.group, items: [...items], criteria: input });
       } catch (e) {
         signal.throwIfAborted();
@@ -426,7 +460,7 @@ async function once(
         job.code +
         "). Исключи другие страны. Ищи в группе: " +
         job.guide +
-        " Достаточно совпадения хотя бы с одной темой. Для финансирования отбирай по дате окончания приема (заполняй deadline), для мероприятий по дате начала. Включай архивные конкурсы, если их дедлайн попадает в явно запрошенный прошлый период. Не заполняй сроки предположениями. Регион для грантов включает федеральные программы, открытые этому региону."
+        " Для событий проверяй первоисточники. Исключи Zhihu, TripAdvisor, форумы вопросов и ответов и туристические обзоры. Достаточно совпадения хотя бы с одной темой. Для финансирования отбирай по дате окончания приема (заполняй deadline), для мероприятий по дате начала. Включай архивные конкурсы, если их дедлайн попадает в явно запрошенный прошлый период. Не заполняй сроки предположениями. Регион для грантов включает федеральные программы, открытые этому региону."
       : "") +
     (mode === "search" && input.group === "events"
       ? " Для каждого события сохрани title на исходном языке. В дополнительные поля translationRu и translationEn помести переводы заголовка на русский и английский, не меняй год и аббревиатуру. Укажи только город в city на русском и общепринятое сокращение учреждения в organizerShort. Не выдумывай аббревиатуру."
@@ -489,6 +523,7 @@ async function once(
         const batches = Array.isArray(results)
           ? [{ pending: results }]
           : results;
+        let pageIndex = 0;
         for await (const { pending, structured, checked, total } of batches) {
           signal.throwIfAborted();
           if (total) progress("Страницы · " + checked + "/" + total);
@@ -538,9 +573,8 @@ async function once(
             signal.throwIfAborted();
             progress(
               "Qwen · " +
-                (index + 1) +
-                "/" +
-                chunks.length +
+                "материал " +
+                ++pageIndex +
                 " · " +
                 new URL(batch[0].url).hostname.replace(/^www\./, ""),
             );
@@ -673,14 +707,24 @@ function merge(items, incoming) {
       items.push(row);
       continue;
     }
+    const codes = [
+      ...new Set(
+        [found.indexing, row.indexing]
+          .filter(Boolean)
+          .join("\n")
+          .split("\n")
+          .filter(Boolean),
+      ),
+    ];
     const links = [...(found.references || []), ...(row.references || [])];
     if (found.source !== row.source && found.source)
       links.push({ title: "Дополнительный источник", url: found.source });
     for (const [k, v] of Object.entries(row))
       if (v && (!Array.isArray(v) || v.length)) found[k] = v;
+    if (codes.length) found.indexing = codes.join("\n");
     found.references = [
       ...new Map(links.map((l) => [l.url, l])).values(),
     ].filter((l) => l.url !== found.source);
   }
 }
-module.exports = { merge, run, cli, status, clean, parse, url };
+module.exports = { directStream, merge, run, cli, status, clean, parse, url };

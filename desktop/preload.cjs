@@ -16,6 +16,7 @@ for (const channel of [
   "profile",
   "photo",
   "eventFacts",
+  "exchange",
   "refreshTrip",
   "refreshEvents",
   "theme",

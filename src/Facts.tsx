@@ -74,12 +74,27 @@ export function shortTitle(v: string) {
 export function bases(v = "") {
   return [
     ...new Set(
-      (v.match(/scopus|web of science|wos|ринц|вак/gi) || []).map((b) =>
+      (
+        v
+          .split("\n")
+          .filter(
+            (line) =>
+              !/прошлые выпуски|не индексир|не предусмотр|not indexed/i.test(
+                line,
+              ),
+          )
+          .join(" ")
+          .match(
+            /scopus|web of science|\bwos\b|(?<!\p{L})ринц(?!\p{L})|(?<!\p{L})вак(?!\p{L})|ei compendex/giu,
+          ) || []
+      ).map((b) =>
         /^(web|wos)/i.test(b)
           ? "WoS"
           : /^scopus/i.test(b)
             ? "Scopus"
-            : b.toUpperCase(),
+            : /^ei compendex/i.test(b)
+              ? "EI"
+              : b.toUpperCase(),
       ),
     ),
   ].join(" · ");
@@ -208,19 +223,35 @@ export function participation(s = "") {
   ].filter(Boolean);
   return modes.length ? modes.join(" / ") : s.length < 25 ? s : "";
 }
+function ieeeMention(x: Entry) {
+  return (
+    x.group === "events" &&
+    ((x.ieeeRole &&
+      !/не указ|не заяв|не подтверж|не участвует/i.test(x.ieeeRole)) ||
+      [x.title, x.originalTitle, x.titleEn, x.host, x.hostShort].some((v) =>
+        /\bIEEE\b/i.test(v || ""),
+      ) ||
+      /^https?:\/\/(?:[\w.-]+\.)?ieee\.org\//i.test(x.source))
+  );
+}
 export function eventCodes(x: Entry) {
+  if (x.group !== "events") return "";
   const xplore =
     x.xploreStatus ||
-    x.references?.find((r) => /ieeexplore\.ieee\.org/i.test(r.url))?.title ||
+    x.references?.find((r) =>
+      /^https?:\/\/ieeexplore\.ieee\.org\//i.test(r.url),
+    )?.title ||
     (/IEEE Xplore/i.test(x.ieeeRole || "") ? x.ieeeRole : "");
   const codes = bases(x.indexing);
   return [
     xplore &&
-    !/не (?:предусмотр|заяв|указ|подтверждено наличие)|не будет|нет сведений/i.test(
+    !/не (?:предусмотр|заяв|указ|подтверждено наличие)|не будет|нет сведений|not (?:included|confirmed|available)|no information/i.test(
       xplore,
     )
       ? "IEEE Xplore"
-      : "",
+      : ieeeMention(x)
+        ? "IEEE"
+        : "",
     codes,
   ]
     .filter(Boolean)
@@ -372,8 +403,12 @@ function EventFacts({ x }: { x: Entry }) {
     .join("\n");
   const info = [
     x.indexing,
+    x.indexHistory && "Прошлые выпуски · " + x.indexHistory,
     x.xploreStatus && "IEEE Xplore · " + x.xploreStatus,
-    x.ieeeRole && "IEEE · " + x.ieeeRole,
+    x.ieeeRole
+      ? "IEEE · " + x.ieeeRole
+      : ieeeMention(x) &&
+        "IEEE указано в названии, у организатора или на сайте IEEE",
     x.journals,
   ]
     .filter(Boolean)

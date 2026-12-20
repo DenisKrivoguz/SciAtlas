@@ -199,13 +199,19 @@ try {
           title: "Гостиница «Пример»",
           category: "Отель",
           leg: "hotel",
-          amount: 13500,
+          amount: 67500,
+          currency: "AMD",
           detail: "Тестовый адрес",
           duration: "800 м",
           price: "4 500 ₽ за ночь",
           url: "https://example.org/hotel",
         },
       ],
+    }));
+    ipcMain.removeHandler("exchange");
+    ipcMain.handle("exchange", () => ({
+      date: "2026-12-19",
+      rates: { AMD: 0.2 },
     }));
     ipcMain.removeHandler("photo");
     ipcMain.handle("photo", () => "");
@@ -226,6 +232,11 @@ try {
   assert.equal(await p.locator(".offerLine input").first().isChecked(), false);
   await coach.selectOption("Купе");
   await btn("Проживание · 1");
+  await p
+    .getByText(/67\s500 AMD/)
+    .first()
+    .waitFor();
+  await snap("amd");
   await p.locator(".offerLine input").first().check();
   assert.match(await p.locator(".tripTotal").innerText(), /18\s500/);
   await btn("К оформлению");
@@ -239,6 +250,7 @@ try {
   assert.ok(await p.locator(".bookingRow input").first().isChecked());
   assert.match(await p.locator(".bookingSteps").innerText(), /Купе/);
   assert.match(await p.locator(".tripTotal").innerText(), /18\s500/);
+  await btn("Перенести цены в смету");
   await snap("stay");
   await btn("Календарь");
   await snap("cal");
@@ -416,6 +428,7 @@ try {
               languages: "русский, английский",
               terms:
                 "Организаторы сообщают, что традиционно принимаются заявки",
+              ieeeRole: "Техническая поддержка",
               indexing: "РИНЦ · заявлено организатором",
               source: "https://example.org",
             },
@@ -461,6 +474,18 @@ try {
   await related.click();
   await p.getByText("Научные чтения · тест").first().waitFor();
   await snap("searchList");
+  const result = p
+    .locator(".resultAction")
+    .filter({ hasText: "Научные чтения · тест" })
+    .first();
+  assert.match(await result.innerText(), /IEEE/);
+  await result.hover();
+  await result.getByRole("button", { name: /Удалить из найденных/ }).click();
+  assert.equal(await result.count(), 0);
+  await p.getByRole("radio", { name: "Удалённые" }).click();
+  await result.hover();
+  await result.getByRole("button", { name: /Восстановить/ }).click();
+  await related.click();
   await app.evaluate(({ ipcMain }) => {
     ipcMain.removeHandler("eventFacts");
     ipcMain.handle("eventFacts", () => ({}));
@@ -561,7 +586,7 @@ try {
   assert.equal(data.entries.length, 4);
   assert.equal(
     data.entries.find((x) => x.trip).trip.expenses["Проживание"],
-    "4500",
+    "13500",
   );
   assert.equal(
     data.entries.find((x) => x.trip).application.subject,

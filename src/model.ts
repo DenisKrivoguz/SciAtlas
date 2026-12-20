@@ -1,3 +1,4 @@
+import { publication } from "../desktop/publication.cjs";
 import { affinity, relevant } from "../desktop/topicMatch.cjs";
 import { topics } from "./topics";
 import { useSyncExternalStore } from "react";
@@ -37,6 +38,7 @@ export type Entry = {
   steps?: string;
   priorities?: string;
   journals?: string;
+  indexHistory?: string;
   ieeeRole?: string;
   xploreStatus?: string;
   resultDate?: string;
@@ -68,6 +70,7 @@ export type Entry = {
   apply: string;
   email: string;
   checked: string;
+  dismissed?: boolean;
   star?: boolean;
   calendar?: boolean;
   read?: boolean;
@@ -76,6 +79,8 @@ export type Entry = {
   trip?: any;
 };
 type Workspace = {
+  exchange?: { date: string; rates: Record<string, number>; checked: string };
+
   metrics?: Record<string, any>;
   peers?: any[];
   ignoredTopics?: string[];
@@ -132,6 +137,21 @@ export async function init() {
       )
     )
       db.criteria[kind].audience = "Учёный";
+  // Recover statements already present in saved source excerpts without a rescan.
+  for (const item of db.entries) {
+    if (item.group !== "events") continue;
+    const parsed = publication(
+      [item.evidence, item.terms].filter(Boolean).join(". "),
+    );
+    item.indexing = [
+      ...new Set(
+        [item.indexing, parsed.indexing].join("\n").split("\n").filter(Boolean),
+      ),
+    ].join("\n");
+    item.indexHistory ||= parsed.indexHistory;
+    item.xploreStatus ||= parsed.xploreStatus;
+    item.ieeeRole ||= parsed.ieeeRole;
+  }
   api.theme(db.settings.theme);
 }
 export function patch(data: Partial<Workspace>) {
@@ -144,9 +164,15 @@ export function change(uid: string, props: Partial<Entry>) {
     entries: db.entries.map((x) => (x.id === uid ? { ...x, ...props } : x)),
   });
 }
-export function addResults(group: Kind, items: any[], criteria: any) {
+export function addResults(
+  group: Kind,
+  items: any[],
+  criteria: any,
+  accumulated?: Set<string>,
+  background = false,
+) {
   const list = [...db.entries],
-    ids = new Set();
+    ids = accumulated || new Set<string>();
   for (const x of items) {
     if (group === "events" && !relevant(x, criteria?.topics)) continue;
     const key = (y: any) =>
@@ -250,14 +276,17 @@ export function addResults(group: Kind, items: any[], criteria: any) {
     }
     if (i >= 0) list[i] = entry;
     else list.unshift(entry);
-    ids.add(entry.id);
+    if (!entry.dismissed) ids.add(entry.id);
+    else ids.delete(entry.id);
   }
   patch({
     entries: list,
-    results: {
-      ...db.results,
-      [group]: { count: ids.size, ids: [...ids], criteria, date: day() },
-    },
+    results: background
+      ? db.results
+      : {
+          ...db.results,
+          [group]: { count: ids.size, ids: [...ids], criteria, date: day() },
+        },
   });
   return ids.size;
 }
@@ -273,11 +302,12 @@ export const currentEventTopics = () =>
     : allTags();
 export const eventIsVisible = (x: Entry, tags: string[]) =>
   x.group !== "events" ||
-  affinity(
-    x,
-    tags,
-    db.criteria.events?.focus?.filter((t) => tags.includes(t)),
-  ).tier === "matching";
+  (!x.dismissed &&
+    affinity(
+      x,
+      tags,
+      db.criteria.events?.focus?.filter((t) => tags.includes(t)),
+    ).tier === "matching");
 export function mergeTitles(list: string[]) {
   const unique = new Map(db.papers.map((v) => [v.trim().toLowerCase(), v]));
   for (const row of list) {
