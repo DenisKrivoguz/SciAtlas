@@ -32,6 +32,23 @@ export function withCoach(row, allowed: string[] = [], preferred?: string) {
       : undefined,
   };
 }
+export function rostov(value) {
+  const name = String(value || "")
+    .split(/[,·]/)[0]
+    .trim()
+    .replace(/^г\.\s*/i, "");
+  return /^(ростов[-– ]на[-– ]дону|rostov[-– ](?:on[-– ]don|na[-– ]donu))$/i.test(
+    name,
+  );
+}
+export function mixedRoute(t) {
+  return (
+    t.train !== false &&
+    t.plane !== false &&
+    !t.direct &&
+    (t.mixed ?? (!!t.via || rostov(t.from) || rostov(t.to)))
+  );
+}
 export function params(t) {
   const f = {
     from: t.from,
@@ -45,13 +62,15 @@ export function params(t) {
     bag: !!t.bag,
     ...(t.location && t.hotel !== false ? { location: t.location } : {}),
   };
-  return f.plane && f.train && !f.direct
-    ? {
-        ...f,
-        ...(t.via ? { via: t.via } : {}),
-        ...(t.airFirst !== undefined ? { airFirst: t.airFirst } : {}),
-      }
-    : f;
+  if (!f.plane || !f.train || f.direct) return f;
+  const automatic = rostov(t.from) || rostov(t.to);
+  // Preserve the saved plan key when its effective routing has not changed.
+  if (!mixedRoute(t)) return automatic ? { ...f, mixed: false } : f;
+  return {
+    ...f,
+    ...(t.via ? { via: t.via.trim() } : automatic ? {} : { mixed: true }),
+    ...(t.airFirst !== undefined ? { airFirst: t.airFirst } : {}),
+  };
 }
 export function nextCheck(t) {
   const p = t?.plan;

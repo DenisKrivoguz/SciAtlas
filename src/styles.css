@@ -1691,11 +1691,11 @@ progress {
   gap: 4px;
   color: var(--blue);
 }
-.via select {
+.via input {
   font-size: 12px;
-  width: auto;
-  max-width: 155px;
-  height: 26px;
+  width: 174px;
+  min-width: 0;
+  height: 30px;
   padding: 2px 6px;
 }
 .via .plain {
@@ -1844,6 +1844,11 @@ progress {
   max-height: calc(100dvh - 16px);
 }
 .tripFilters .tripChecks {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  flex-direction: row;
   gap: 9px 14px;
 }
 .tripFilters .cabinFilter {

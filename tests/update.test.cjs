@@ -157,10 +157,13 @@ test("author lookup, metrics and paged publications use selected author ID", asy
     if (u.pathname === "/authors/A567") return Response.json(x);
     assert.equal(u.searchParams.get("filter"), "author.id:A567");
     return Response.json({
-      meta: { count: 101 },
+      meta: {
+        count: 101,
+        next_cursor: u.searchParams.get("cursor") === "*" ? "next" : null,
+      },
       results: Array.from(
-        { length: u.searchParams.get("page") === "1" ? 100 : 1 },
-        () => ({ title: "Работа" }),
+        { length: u.searchParams.get("cursor") === "*" ? 100 : 1 },
+        (_, n) => ({ id: u.searchParams.get("cursor") + n, title: "Работа" }),
       ),
     });
   });

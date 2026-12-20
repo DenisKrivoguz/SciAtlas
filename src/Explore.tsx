@@ -3,6 +3,8 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Badge } from "@/components/ui/badge";
 import {
   FieldGroup,
+  FieldSet,
+  FieldLegend,
   Field as GroupField,
   FieldTitle,
 } from "@/components/ui/field";
@@ -13,7 +15,15 @@ import {
 } from "@/components/ui/collapsible";
 import { affinity } from "../desktop/topicMatch.cjs";
 import { point } from "../desktop/places.cjs";
-import { params, updatePlan, nextCheck, cabins, withCoach } from "./tripPlan";
+import {
+  params,
+  updatePlan,
+  nextCheck,
+  cabins,
+  withCoach,
+  mixedRoute,
+  rostov,
+} from "./tripPlan";
 import {
   TrainFront,
   Hotel,
@@ -1626,28 +1636,28 @@ function TripEditor({ x }: { x: Entry }) {
     inbound = chosen.find((o) => o.leg === "back");
   const conflict =
     Date.parse(outbound?.arrival) >= Date.parse(inbound?.departure);
-  const automaticHub =
-    /ростов-на-дону/i.test(t.from + " " + t.to) &&
-    !/краснодар/i.test(t.from + " " + t.to);
-  const transfer = fields.train && fields.plane && !fields.direct;
-  const via = t.via || (automaticHub ? "Краснодар" : "");
+  const automaticHub = rostov(t.from) || rostov(t.to);
+  const transfer = mixedRoute(t);
+  const via = t.via?.trim() || (automaticHub ? "Авто" : "");
   const check = nextCheck(t);
   const invalid =
     (fields.plane || fields.train) && !t.from?.trim()
       ? "Укажите город отправления"
       : !t.to?.trim()
         ? "Укажите город назначения"
-        : !t.depart
-          ? "Выберите дату выезда"
-          : !t.back
-            ? "Выберите дату возвращения"
-            : t.back < t.depart
-              ? "Возвращение должно быть не раньше выезда"
-              : !legs.length
-                ? fields.hotel
-                  ? "Для отеля нужна хотя бы одна ночь"
-                  : "Выберите транспорт или отель"
-                : "";
+        : transfer && !via
+          ? "Укажите город пересадки"
+          : !t.depart
+            ? "Выберите дату выезда"
+            : !t.back
+              ? "Выберите дату возвращения"
+              : t.back < t.depart
+                ? "Возвращение должно быть не раньше выезда"
+                : !legs.length
+                  ? fields.hotel
+                    ? "Для отеля нужна хотя бы одна ночь"
+                    : "Выберите транспорт или отель"
+                  : "";
   React.useEffect(() => {
     if (api.platform !== "android" || !invalid) return;
     const id = requestAnimationFrame(() => {
@@ -1727,9 +1737,7 @@ function TripEditor({ x }: { x: Entry }) {
   const sum = [...totals]
     .map(([currency, value]) => cost(value, currency))
     .join(" + ");
-  const airFirst =
-    t.airFirst ??
-    (!/ростов-на-дону/i.test(t.from) && /ростов-на-дону/i.test(t.to));
+  const airFirst = t.airFirst ?? (!rostov(t.from) && rostov(t.to));
   const aiName =
     db.settings.engine === "qwen"
       ? "Qwen"
@@ -1771,19 +1779,23 @@ function TripEditor({ x }: { x: Entry }) {
             on={(v) => setT("location", v)}
           />
         )}
-        <div className="row flex-wrap tripChecks">
+        <FieldSet className="row flex-wrap tripChecks">
+          <FieldLegend className="sr-only">Транспорт и проживание</FieldLegend>
           {Object.entries({
             plane: "Самолёт",
             train: "Поезд",
             hotel: "Отель",
             bag: "С багажом",
             direct: "Без пересадок",
+            mixed: "Поезд + самолёт",
           }).map(([k, l]) => (
             <label key={k} className="check">
               <input
                 type="checkbox"
-                checked={fields[k]}
+                checked={k === "mixed" ? transfer : fields[k]}
                 disabled={
+                  (k === "mixed" &&
+                    (fields.direct || !fields.train || !fields.plane)) ||
                   (k === "bag" && !fields.plane) ||
                   (k === "direct" && !fields.plane && !fields.train)
                 }
@@ -1795,14 +1807,16 @@ function TripEditor({ x }: { x: Entry }) {
           {transfer && (
             <div className="via">
               <ArrowRightLeft />
-              <select
+              <input
+                list={filterId + "-via"}
                 aria-label="Город пересадки"
+                placeholder={
+                  automaticHub ? "Авто · Краснодар, Сочи" : "Город пересадки"
+                }
                 value={t.via || ""}
                 onChange={(e) => setT("via", e.target.value)}
-              >
-                <option value="">
-                  {automaticHub ? "Через Краснодар" : "Город пересадки"}
-                </option>
+              />
+              <datalist id={filterId + "-via"}>
                 {[
                   "Краснодар",
                   "Сочи",
@@ -1819,12 +1833,12 @@ function TripEditor({ x }: { x: Entry }) {
                     (v) =>
                       ![t.to, t.from].some((c) =>
                         c?.toLowerCase().includes(v.toLowerCase()),
-                      ) && !(v === "Краснодар" && automaticHub),
+                      ),
                   )
                   .map((v) => (
-                    <option key={v}>{v}</option>
+                    <option key={v} value={v} />
                   ))}
-              </select>
+              </datalist>
               {via && (
                 <button
                   className="plain"
@@ -1844,7 +1858,7 @@ function TripEditor({ x }: { x: Entry }) {
               )}
             </div>
           )}
-        </div>
+        </FieldSet>
         {fields.train && (
           <div
             className="row flex-wrap cabinFilter"

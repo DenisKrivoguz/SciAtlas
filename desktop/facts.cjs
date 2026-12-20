@@ -263,6 +263,45 @@ async function inspect(source, signal, html, existing = [], get = fetchPage) {
             const events = [schema]
               .flatMap((o) => o?.["@graph"] || o)
               .filter((x) => /Event$/.test(x?.["@type"]));
+            for (const item of events) {
+              if (
+                typeof item.name !== "string" ||
+                typeof item.startDate !== "string"
+              )
+                continue;
+              const address = item.location?.address;
+              const place = address?.addressCountry;
+              const countryCode = require("./catalog.cjs").eventCountryCode(
+                place?.name || place,
+              );
+              if (
+                !countryCode ||
+                !/^\d{4}-\d{2}-\d{2}(T|$)/.test(item.startDate) ||
+                /EventCancelled|EventPostponed/.test(item.eventStatus)
+              )
+                continue;
+              const details =
+                typeof item.description === "string"
+                  ? decodeHtml(item.description)
+                  : "";
+              const host = Array.isArray(item.organizer)
+                ? item.organizer[0]
+                : item.organizer;
+              (result.structured ||= []).push({
+                title: item.name,
+                countryCode,
+                start: item.startDate.slice(0, 10),
+                end:
+                  typeof item.endDate === "string"
+                    ? item.endDate.slice(0, 10)
+                    : "",
+                city: address?.addressLocality,
+                venue: item.location?.name,
+                host: typeof host === "string" ? host : host?.name,
+                source,
+                evidence: [item.name, details].join(" ").slice(0, 1300),
+              });
+            }
             if (events.length !== 1) continue;
             const place = events[0].location,
               geo = place?.geo;

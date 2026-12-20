@@ -60,10 +60,9 @@ function queries(job, input) {
   const region = code.toLowerCase(),
     domain = edu[code] || region;
   const year = (job.from || input.from || "").slice(0, 4);
-  const topics = [input.q, ...(input.topics || [])]
-    .filter(Boolean)
-    .map((tag) => english[tag] || tag);
-  const focus = topics.length ? topics.join(" OR ") : "";
+  const tags = [input.q, ...(input.topics || [])].filter(Boolean);
+  const topics = tags.map((tag) => english[tag] || tag);
+  const focus = topics.slice(0, 4).join(" OR ");
   const native = (input.topics || [])
     .map(
       (t) =>
@@ -84,9 +83,7 @@ function queries(job, input) {
     ...new Set([
       term + " " + year + " site:" + domain,
       ...(channel ? [channel + " " + year + " site:" + region] : []),
-      ...native
-        .slice(0, 5)
-        .map((t) => [term, t, year, "site:" + region].join(" ")),
+      ...native.map((t) => [term, t, year, "site:" + region].join(" ")),
       "site:" + region + " " + term + " " + year + " filetype:pdf",
       "university conference " + year + " " + country + " " + focus,
       "site:" +
@@ -102,9 +99,12 @@ function queries(job, input) {
             "site:ras.ru конференция " +
               year +
               " " +
-              (input.topics || []).join(" OR "),
+              (input.topics || []).slice(0, 4).join(" OR "),
             "site:edu.ru конференция " + year,
           ]
+        : []),
+      ...(code === "RU"
+        ? tags.map((t) => ["site:ras.ru", "конференция", year, t].join(" "))
         : []),
       ...topics.map((t) =>
         [country, t, year, "conference registration"].join(" "),
@@ -112,33 +112,107 @@ function queries(job, input) {
     ]),
   ];
 }
-async function expand(rows, signal) {
-  const check = AbortSignal.any([signal, AbortSignal.timeout(24000)]);
-  const queue = rows.slice(0, 18);
-  const docs = new Map();
-  await Promise.allSettled(
-    Array.from({ length: 3 }, async () => {
-      while (queue.length && !check.aborted) {
-        const r = queue.shift();
-        const data = await inspect(r.url, check).catch(() => null);
-        if (!data) continue;
-        for (const x of data.docs) {
-          if (
-            !/конференц|симпозиум|conference|symposium|workshop|congress|форум|конгресс|会议|hội thảo|hội nghị|գիտաժողով|конференция|konferensiya|конференц|научная школа|семинар/i.test(
-              x.body,
-            )
-          )
-            continue;
-          docs.set(x.url, {
-            url: x.url,
-            title: x.depth ? x.title + " · " + r.title : r.title,
-            summary: excerpt(x.body),
-          });
-        }
+const eventKinds = [
+  ["Симпозиум", /симпозиум|symposium|研讨会/iu],
+  ["Конгресс", /конгресс|congress/iu],
+  ["Научная школа", /научная школа|summer school/iu],
+  ["Семинар", /семинар|seminar/iu],
+  ["Практикум", /практикум|воркшоп|workshop/iu],
+  ["Форум", /форум|forum/iu],
+  [
+    "Конференция",
+    /конференц|conference|会议|hội thảo|hội nghị|գիտաժողով|konferensiya|ประชุมวิชาการ|konferensi/iu,
+  ],
+];
+const kindOf = (s) => eventKinds.find(([, re]) => re.test(s))?.[0];
+// Put event dates and the matched programme section ahead of navigation and footers.
+function passage(body, input) {
+  const { matchEventTopics } = require("./topicMatch.cjs");
+  const parts = body.match(/.{1,190}(?:[.。!?;]\s+|\s+|$)|.{1,190}/gu) || [];
+  const query = input.q?.trim().toLowerCase();
+  const topics = input.topics || [];
+  let best = 0;
+  let top = -1;
+  for (const [i, part] of parts.entries()) {
+    const score =
+      (part.includes(input.from?.slice(0, 4)) ? 5 : 0) +
+      (query && part.toLowerCase().includes(query) ? 5 : 0) +
+      (topics.length && matchEventTopics({ title: part }, topics).length
+        ? 4
+        : 0) +
+      (kindOf(part) ? 1 : 0);
+    if (score > top) {
+      top = score;
+      best = i;
+    }
+  }
+  if (top < 4) return excerpt(body);
+  const match = parts[best];
+  return match.trim() + " … " + excerpt(body.replace(match, " "));
+}
+// Yield small batches. One slow host must not hold up the whole list.
+async function* expand(rows, signal, input, read = inspect) {
+  const { matchEventTopics } = require("./topicMatch.cjs");
+  const hits = (s) => matchEventTopics({ title: s }, input.topics || []).length;
+  const rank = (r) => {
+    const text = r.title + " " + r.summary;
+    return (
+      hits(text) * 5 +
+      (kindOf(text) ? 3 : 0) +
+      Number(text.includes(input.from?.slice(0, 4)))
+    );
+  };
+  const ranked = rows
+    .map((row) => ({ row, score: rank(row) }))
+    .sort((a, b) => b.score - a.score);
+  const seen = new Set();
+  for (let i = 0; i < ranked.length; i += 3) {
+    signal.throwIfAborted();
+    const batch = ranked.slice(i, i + 3).map((x) => x.row);
+    const results = await Promise.allSettled(
+      batch.map((r) => read(r.url, signal)),
+    );
+    signal.throwIfAborted();
+    const pages = new Map(),
+      structured = [];
+    for (const [j, r] of batch.entries()) {
+      const data = results[j].value;
+      for (const row of data?.structured || []) {
+        const kind = kindOf(row.title) || kindOf(row.evidence);
+        if (
+          !kind ||
+          row.countryCode !== input.countryCode ||
+          (input.format &&
+            input.format !== "Все форматы" &&
+            input.format !== kind) ||
+          (input.q &&
+            !row.evidence.toLowerCase().includes(input.q.trim().toLowerCase()))
+        )
+          continue;
+        if (input.topics?.length && !hits(row.evidence)) continue;
+        structured.push({ ...row, kind });
       }
-    }),
-  );
-  return [...docs.values(), ...rows.filter((x) => !docs.has(x.url))];
+      for (const doc of data?.docs || []) {
+        if (!kindOf(doc.body) && !kindOf(r.title)) continue;
+        if (!seen.has(doc.url))
+          pages.set(doc.url, {
+            url: doc.url,
+            title: doc.depth ? doc.title + " · " + r.title : r.title,
+            summary: passage(doc.body, input),
+          });
+      }
+      if (!seen.has(r.url) && !pages.has(r.url)) pages.set(r.url, r);
+    }
+    const exact = new Set(structured.map((r) => r.source));
+    const pending = [...pages.values()].filter((r) => !exact.has(r.url));
+    for (const url of pages.keys()) seen.add(url);
+    yield {
+      pending,
+      structured,
+      checked: i + batch.length,
+      total: ranked.length,
+    };
+  }
 }
 // Keep discovery independent of a particular university or event. An index
 // supplies candidates only. Conditions must come from the linked record.
@@ -192,8 +266,26 @@ function announcements(html, base, group) {
   return [...found.values()];
 }
 function directories(job, input, page, signal) {
-  return (directoriesByGroup[input.group]?.[job.code] || []).map(async (url) =>
-    announcements(await page(url, signal), url, input.group),
+  return (directoriesByGroup[input.group]?.[job.code] || []).map(
+    async (url) => {
+      const html = await page(url, signal);
+      const rows = announcements(html, url, input.group);
+      const v = require("./venues.cjs");
+      if (url !== v.spbu) return rows;
+      const dated = v.university(html);
+      const known = new Set(dated.map((r) => r.sourceUrl));
+      const current = new Set(
+        dated.filter((r) => v.inRange(r, input)).map((r) => r.sourceUrl),
+      );
+      return rows.filter((r) => !known.has(r.url) || current.has(r.url));
+    },
   );
 }
-module.exports = { queries, expand, directories, announcements };
+module.exports = {
+  queries,
+  expand,
+  directories,
+  announcements,
+  passage,
+  kindOf,
+};

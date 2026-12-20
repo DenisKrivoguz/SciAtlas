@@ -132,13 +132,16 @@ app.whenReady().then(() => {
           : { ...input, group: "events", region: "", extra: "" };
       const rows = await search.supplements(
         criteria,
-        AbortSignal.timeout(110000),
+        new AbortController().signal,
       );
       const events = engine.clean({
         items: adapt({ items: rows }, criteria, { code: "RU" }),
       });
       if (criteria.group === "events")
-        await require("./facts.cjs").enrich(events, AbortSignal.timeout(45000));
+        await require("./facts.cjs").enrich(
+          events,
+          new AbortController().signal,
+        );
       return events;
     } finally {
       checking = false;
@@ -180,9 +183,9 @@ app.whenReady().then(() => {
       throw Error(
         "ORCID не предоставил данные (" + r.status + "). Можно загрузить CSV.",
       );
-    return (await r.json()).group
-      .flatMap((g) => g["work-summary"]?.[0]?.title?.title?.value || [])
-      .slice(0, 2000);
+    return (await r.json()).group.flatMap(
+      (g) => g["work-summary"]?.[0]?.title?.title?.value || [],
+    );
   });
   handle("export", async ({ text, ext }) => {
     if (!["ics", "txt", "csv", "json"].includes(ext)) return false;
@@ -199,14 +202,13 @@ app.whenReady().then(() => {
     if (active) throw Error("Уже выполняется запрос");
     const ctl = (active = new AbortController());
     const report = (m) => win.webContents.send("progress", m);
-    const timeout = setTimeout(
-      () => ctl.abort("timeout"),
-      task.mode === "pull"
-        ? 3600000
-        : task.mode === "search"
-          ? 7200000
-          : 1200000,
-    );
+    const timeout =
+      task.mode === "search"
+        ? null
+        : setTimeout(
+            () => ctl.abort("timeout"),
+            task.mode === "pull" ? 3600000 : 1200000,
+          );
     try {
       if (task.mode === "pull") {
         await require("./runtime.cjs").install(
@@ -228,7 +230,7 @@ app.whenReady().then(() => {
         throw Error(
           ctl.signal.reason === "timeout"
             ? "Превышено время ожидания"
-            : "Задача отменена",
+            : "Задача остановлена",
         );
       if (e.message === "fetch failed")
         throw Error(
@@ -236,7 +238,7 @@ app.whenReady().then(() => {
         );
       throw e;
     } finally {
-      clearTimeout(timeout);
+      if (timeout !== null) clearTimeout(timeout);
       active = null;
     }
   });

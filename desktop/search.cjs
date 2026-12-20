@@ -179,7 +179,7 @@ function plan(input) {
               .queries({ code, ...range }, input)
               .slice(0, 4)
               .join(" | "),
-          code === "RU" ? [finder, finder + "&page=2", finder + "&page=3"] : [],
+          code === "RU" ? [finder] : [],
           [],
           range,
         ]);
@@ -284,6 +284,24 @@ function direct(url, html) {
   }
   return rows;
 }
+// Avoid filling the Android network queue with simultaneous requests to one host.
+async function queryPool(queries, signal) {
+  const results = new Array(queries.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: 3 }, async () => {
+      while (next < queries.length && !signal.aborted) {
+        const i = next++;
+        try {
+          results[i] = await rss(queries[i], signal);
+        } catch {
+          results[i] = null;
+        }
+      }
+    }),
+  );
+  return results.filter(Boolean);
+}
 async function retrieve(job, input, signal) {
   const query = [
     input.type || input.раздел,
@@ -348,32 +366,22 @@ async function retrieve(job, input, signal) {
       ? "https://rscf.ru/contests/"
       : u,
   );
-  if (input.group === "events" && input.topics?.length > 1) {
-    queries.length = 0;
-    for (const tag of input.topics)
-      queries.push(
-        [
-          input.type || input.раздел,
-          job.country,
-          tag,
-          input.q,
-          input.from?.slice(0, 4),
-        ]
-          .filter(Boolean)
-          .join(" "),
-      );
-  }
   if (input.group === "events")
     queries.splice(
       0,
       queries.length,
       ...require("./discover.cjs").queries(job, input),
     );
-  const results = await Promise.allSettled([
-    ...require("./discover.cjs").directories(job, input, page, signal),
-    ...sources.map(async (u) => direct(u, await page(u, signal))),
-    ...queries.map((q) => rss(q, signal)),
+  const [directResults, feeds] = await Promise.all([
+    Promise.allSettled([
+      ...require("./discover.cjs").directories(job, input, page, signal),
+      ...sources.map(async (u) => direct(u, await page(u, signal))),
+    ]),
+    queryPool([...new Set(queries)], signal),
   ]);
+  const results = directResults.concat(
+    feeds.map((value) => ({ status: "fulfilled", value })),
+  );
   signal.throwIfAborted();
   if (results.every((r) => r.status === "rejected"))
     throw Error("Источники недоступны. Проверьте сеть.");
@@ -398,7 +406,8 @@ async function retrieve(job, input, signal) {
     r.status === "fulfilled" ? r.value.sort((a, b) => score(b) - score(a)) : [],
   );
   const out = [];
-  for (let i = 0; i < 20; i++)
+  const count = Math.max(0, ...buckets.map((b) => b.length));
+  for (let i = 0; i < count; i++)
     for (const items of buckets) {
       const x = items[i];
       if (!x || seen.has(x.url)) continue;
@@ -406,7 +415,7 @@ async function retrieve(job, input, signal) {
       out.push(x);
     }
   return input.group === "events"
-    ? require("./discover.cjs").expand(out, signal)
+    ? require("./discover.cjs").expand(out, signal, input)
     : out;
 }
 function eligible(row, job, input) {
@@ -683,6 +692,39 @@ async function institute(input, signal) {
   }
   return found;
 }
+// The calendar loads another page until no new card IDs are returned.
+// Use raw IDs: an entire page may be outside the chosen countries or topics.
+async function calendarPages(base, input, signal, read, accept) {
+  const ids = new Set();
+  for (let n = 1; ; n++) {
+    signal.throwIfAborted();
+    const url = new URL(base);
+    if (n > 1) url.searchParams.set("page", n);
+    let html;
+    try {
+      html = await read(url.href, signal);
+    } catch {
+      signal.throwIfAborted();
+      try {
+        html = await read(url.href, signal);
+      } catch {
+        signal.throwIfAborted();
+        return false;
+      }
+    }
+    const before = ids.size;
+    for (const match of html.matchAll(
+      /<article class="event-card"[^>]*>[\s\S]*?href="\/rus\/event\/(\d+)\/"/g,
+    ))
+      ids.add(match[1]);
+    if (ids.size === before) return true;
+    const cards = calendarCards(html, input.countries);
+    for (const card of cards) {
+      signal.throwIfAborted();
+      await accept(card);
+    }
+  }
+}
 async function supplements(input, signal, emit = () => {}, missed = []) {
   if (input.group === "funds")
     return require("./funds.cjs").fundCalls(
@@ -695,9 +737,7 @@ async function supplements(input, signal, emit = () => {}, missed = []) {
       require("./facts.cjs").inspect,
     );
   if (input.group !== "events" || !input.countries?.length) return [];
-  const jobs = input.countries.includes("RU")
-    ? plan({ ...input, countries: ["RU"] })
-    : [];
+  const jobs = plan({ ...input, countries: ["RU"] });
   const acc = [];
   const accept = (rows) => {
     if (signal.aborted) return;
@@ -720,22 +760,35 @@ async function supplements(input, signal, emit = () => {}, missed = []) {
     page,
     accept,
   );
+  const venues = require("./venues.cjs");
+  const reviews = venues.openReview(input, signal, page, accept).catch(() => {
+    if (!signal.aborted) missed.push("OpenReview");
+  });
   const sources = input.countries.includes("RU")
     ? [
+        async () => {
+          const rows = venues.university(await page(venues.spbu, signal));
+          accept(rows.filter((r) => r.kind && venues.relevant(r, input)));
+        },
         async () => accept(faculty(await page(notices, signal), input)),
         async () => accept(await institute(input, signal)),
       ]
     : [];
-  for (const job of jobs)
-    for (const url of job.urls)
-      sources.push(async () => {
-        const html = await page(url, signal);
-        for (const card of calendarCards(html, input.countries)) {
-          if (signal.aborted) break;
-          if (seen.has(card.sourceUrl)) continue;
+  for (const job of jobs) {
+    sources.push(async () => {
+      const completed = await calendarPages(
+        job.urls[0],
+        input,
+        signal,
+        page,
+        async (card) => {
+          if (seen.has(card.sourceUrl)) return;
           seen.add(card.sourceUrl);
           const doc = await page(card.sourceUrl, signal).catch(() => "");
-          if (!doc) continue;
+          if (!doc) {
+            if (!missed.includes("Ломоносов")) missed.push("Ломоносов");
+            return;
+          }
           const row = conferencePage(card, doc, input);
           if (row)
             accept(
@@ -746,8 +799,11 @@ async function supplements(input, signal, emit = () => {}, missed = []) {
                 kind: job.format || "Все форматы",
               }),
             );
-        }
-      });
+        },
+      );
+      if (!completed && !missed.includes("Ломоносов")) missed.push("Ломоносов");
+    });
+  }
   const workers = Array.from({ length: 3 }, async () => {
     while (sources.length && !signal.aborted) {
       await sources
@@ -755,7 +811,8 @@ async function supplements(input, signal, emit = () => {}, missed = []) {
         .catch(() => {});
     }
   });
-  await Promise.all([...workers, abroad]);
+  await Promise.all([...workers, abroad, reviews]);
+  signal.throwIfAborted();
   return acc;
 }
 module.exports = {
@@ -770,6 +827,7 @@ module.exports = {
   faculty,
   supplements,
   calendarCards,
+  calendarPages,
   conferencePage,
   institute,
 };

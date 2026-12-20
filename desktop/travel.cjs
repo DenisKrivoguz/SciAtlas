@@ -275,13 +275,19 @@ async function find(input, signal) {
   const tasks = [];
   if (start[0] && end[0] && start[0] !== end[0]) {
     const hubs =
-      input.direct || !input.train || !input.plane
+      input.mixed === false || input.direct || !input.train || !input.plane
         ? []
         : input.via
           ? [await resolveCity(input.via, city, get)]
           : [start[0], end[0]].includes(39)
             ? [city("Краснодар"), city("Сочи")]
             : [];
+    if (input.via && hubs.length && !hubs[0][0])
+      throw Error(
+        "Не удалось найти город пересадки. Уточните название или регион.",
+      );
+    if (input.via && hubs.length && [start[0], end[0]].includes(hubs[0][0]))
+      throw Error("Выберите другой город пересадки.");
     for (const [leg, date, x, y] of [
       ["out", depart, start, end],
       ["back", back, end, start],

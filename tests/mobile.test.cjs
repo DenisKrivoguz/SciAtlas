@@ -108,9 +108,8 @@ test("Android limits duplicate and unrelated documents before inference", () => 
   );
   const seen = new Set(),
     docs = candidates([...pages, pages[3]], input, seen);
-  assert.equal(docs.length, 3);
+  assert.equal(docs.length, 5);
   assert.equal(docs[0], pages[3]);
-  assert.equal(candidates(pages, input, seen).length, 2);
   assert.equal(candidates(pages, input, seen).length, 0);
   assert.match(
     compact("x".repeat(2400), {

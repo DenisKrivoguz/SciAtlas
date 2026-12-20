@@ -149,7 +149,7 @@ async function run(task, signal, progress) {
       unavailable = [];
     await search.supplements(
       input,
-      AbortSignal.any([signal, AbortSignal.timeout(105000)]),
+      signal,
       (rows) => {
         merge(
           items,
@@ -160,11 +160,7 @@ async function run(task, signal, progress) {
       unavailable,
     );
     signal.throwIfAborted();
-    if (!directFunds)
-      await require("./facts.cjs").enrich(
-        items,
-        AbortSignal.any([signal, AbortSignal.timeout(35000)]),
-      );
+    if (!directFunds) await require("./facts.cjs").enrich(items, signal);
     signal.throwIfAborted();
     return { items, missed: ["веб-поиск с ИИ"], unavailable };
   }
@@ -172,9 +168,27 @@ async function run(task, signal, progress) {
     throw Error("Выберите помощника в настройках");
   if (!catalog && settings.engine === "codex" && !(await status()).login)
     throw Error("Для поиска через ChatGPT выполните вход в настройках.");
+  if (!catalog && settings.engine === "qwen" && !runtime.ready())
+    throw Error("Скачайте Qwen в настройках или выберите ChatGPT.");
   try {
+    // Start the local model on the first unstructured page, after direct
+    // sources have already started. Do not lose their results on startup failure.
+    let model;
     const ask =
-      settings.engine === "qwen" ? await runtime.local(signal, progress) : null;
+      settings.engine !== "qwen"
+        ? null
+        : mode !== "search"
+          ? await runtime.local(signal, progress)
+          : async (...args) => {
+              model ||= runtime.local(signal, progress);
+              try {
+                const invoke = await model;
+                return await invoke(...args);
+              } catch (e) {
+                signal.throwIfAborted();
+                throw Object.assign(e, { modelFailure: true });
+              }
+            };
     if (mode === "trip")
       progress("Ищу в интернете предложения с ценой на выбранные даты");
     if (mode !== "search") return await once(task, signal, progress, ask);
@@ -186,13 +200,25 @@ async function run(task, signal, progress) {
       missed = [];
     let reason, localProblem;
     const mobileLocal = runtime.mobile && ask;
-    const scanned = new Set();
-    const extraSignal = AbortSignal.any([signal, AbortSignal.timeout(120000)]);
+    // Two network workers can make progress while a single local model is busy.
+    let available = Promise.resolve();
+    const serialAsk =
+      ask &&
+      ((...args) => {
+        const current = available.then(() => {
+          signal.throwIfAborted();
+          return ask(...args);
+        });
+        available = current.catch(() => {});
+        return current;
+      });
+    const scanned = new Map();
+
     const unavailable = [];
     const supplements = search
       .supplements(
         input,
-        extraSignal,
+        signal,
         (rows) => {
           const direct = clean({
             items: adapt({ items: rows }, input, { code: "RU" }),
@@ -212,16 +238,15 @@ async function run(task, signal, progress) {
         const direct = clean({
           items: adapt({ items: rows }, input, { code: "RU" }),
         });
-        await require("./facts.cjs").enrich(
-          direct,
-          AbortSignal.any([signal, AbortSignal.timeout(35000)]),
-        );
+        await require("./facts.cjs").enrich(direct, signal);
         if (!signal.aborted) {
           merge(items, direct);
           progress({ group: input.group, items: [...items], criteria: input });
         }
       })
-      .catch(() => []);
+      .catch(() => {
+        if (!signal.aborted) unavailable.push("Каталоги");
+      });
     async function processJob([i, job]) {
       signal.throwIfAborted();
       const report = (m) =>
@@ -258,12 +283,15 @@ async function run(task, signal, progress) {
         };
         let result = await once(
           { ...task, input: ctx },
-          ask ? signal : AbortSignal.any([signal, AbortSignal.timeout(300000)]),
+          signal,
           report,
-          ask,
+          serialAsk,
           job,
           {
             scanned,
+            failed(error) {
+              localProblem = error.message;
+            },
             emit(rows) {
               const accepted = rows.filter((r) => search.eligible(r, job, ctx));
               if (!accepted.length || signal.aborted) return;
@@ -289,10 +317,7 @@ async function run(task, signal, progress) {
               criteria: input,
             });
           report("Сайты и письма");
-          await require("./facts.cjs").enrich(
-            accepted,
-            AbortSignal.any([signal, AbortSignal.timeout(24000)]),
-          );
+          await require("./facts.cjs").enrich(accepted, signal);
           if (!ask && !accepted.length && !signal.aborted) {
             report("Повторная проверка вузов");
             const guide =
@@ -303,7 +328,7 @@ async function run(task, signal, progress) {
                 ...task,
                 input: { ...ctx, searchArea: guide, группаИсточников: guide },
               },
-              AbortSignal.any([signal, AbortSignal.timeout(150000)]),
+              signal,
               report,
               null,
               { ...job, guide },
@@ -311,10 +336,7 @@ async function run(task, signal, progress) {
             const rows = retry.items.filter((r) =>
               search.eligible(r, job, ctx),
             );
-            await require("./facts.cjs").enrich(
-              rows,
-              AbortSignal.any([signal, AbortSignal.timeout(20000)]),
-            );
+            await require("./facts.cjs").enrich(rows, signal);
             result = retry;
           }
         }
@@ -323,32 +345,28 @@ async function run(task, signal, progress) {
           items,
           result.items.filter((r) => search.eligible(r, job, ctx)),
         );
-        if (items.length && i < jobs.length - 1)
-          progress({ group: input.group, items, criteria: input });
+        if (!signal.aborted && items.length && i < jobs.length - 1)
+          progress({ group: input.group, items: [...items], criteria: input });
       } catch (e) {
         signal.throwIfAborted();
-        if (mobileLocal && e.modelFailure) {
-          localProblem = e.message;
-          report("Открытые источники");
-        }
         reason = e;
         missed.push(job.name);
       }
     }
     const cursor =
-      mobileLocal && jobs.length > 1 ? runtime.cursor(input, jobs) : null;
+      mobileLocal && jobs.length > 1 ? runtime.cursor?.(input, jobs) : null;
     const queue = [...jobs.entries()];
     const workers = Array.from(
-      { length: !ask && input.group === "events" ? 2 : 1 },
+      { length: input.group === "events" ? 2 : 1 },
       async () => {
-        while (queue.length && !signal.aborted && !localProblem) {
+        while (queue.length && !signal.aborted) {
           cursor?.advance();
           await processJob(queue.shift());
         }
       },
     );
     await Promise.all(workers);
-    if (!queue.length && !signal.aborted && !localProblem) cursor?.finish();
+    if (!queue.length && !signal.aborted) cursor?.finish();
     if (!signal.aborted) progress("Проверяю открытые источники");
     await supplements;
     signal.throwIfAborted();
@@ -392,7 +410,7 @@ async function once(
       });
     return context;
   };
-  if (context.length > 50000)
+  if (mode !== "search" && context.length > 50000)
     throw Error("Слишком много текста. Выберите меньше публикаций.");
   let prompt =
     "Ты помощник учёного SciAtlas. Сегодня " +
@@ -434,12 +452,6 @@ async function once(
       let results = [];
       if (job) {
         results = await search.retrieve(job, input, signal);
-        if (runtime.mobile) {
-          signal.throwIfAborted();
-          const pages = runtime.candidates(results, input, scan.scanned);
-          if (!pages.length) return { items: [] };
-          results = pages;
-        }
       } else {
         const q =
           mode === "chat"
@@ -468,68 +480,100 @@ async function once(
         for (const query of (queries || []).slice(0, 3))
           results.push(...(await search.rss(query, signal)));
       }
-      if (!results.length)
+      if (Array.isArray(results) && !results.length)
         throw Error("Нет доступных источников. Повторите поиск позже.");
       if (job) {
         const rows = [];
-        let errors = 0;
-        const chunks = [];
-        let chunk = [],
-          size = 0;
-        for (const result of results) {
-          const n = JSON.stringify(result).length;
-          if (runtime.mobile) {
-            chunks.push([result]);
-            continue;
-          }
-          if (size + n > 4400 && chunk.length) {
-            chunks.push(chunk);
-            chunk = [];
-            size = 0;
-          }
-          if (n > 4400) continue;
-          chunk.push(result);
-          size += n;
-        }
-        if (chunk.length) chunks.push(chunk);
-        for (const [index, batch] of chunks.entries()) {
+        let errors = 0,
+          attempts = 0;
+        const batches = Array.isArray(results)
+          ? [{ pending: results }]
+          : results;
+        for await (const { pending, structured, checked, total } of batches) {
           signal.throwIfAborted();
-          progress(
-            "Qwen · " +
-              (index + 1) +
-              "/" +
-              chunks.length +
-              " · " +
-              new URL(batch[0].url).hostname.replace(/^www\./, ""),
-          );
-          try {
-            const parsed = parse(
-              await ask(
-                prompt +
-                  " Используй только эти материалы и их точные ссылки. Верни все подходящие записи. " +
-                  JSON.stringify(batch),
-                { mode, input, job, batch },
-              ),
+          if (total) progress("Страницы · " + checked + "/" + total);
+          if (structured?.length) {
+            const direct = clean(
+              { items: adapt({ items: structured }, input, job) },
+              new Set(structured.map((r) => url(r.source))),
             );
-            const output = clean(
-              {
-                items: adapt(
-                  runtime.mobile ? runtime.attach(parsed, batch[0]) : parsed,
-                  input,
-                  job,
-                ),
-              },
-              new Set(batch.map((x) => url(x.url))),
-            );
-            rows.push(...output);
-            if (runtime.mobile) scan.emit(output);
-          } catch (e) {
+            rows.push(...direct);
+            scan.emit(direct);
+          }
+          // A shared page can announce different calls in other years or countries.
+          const scope = [job.code, input.from, input.to].join("|");
+          if (!scan.scanned.has(scope)) scan.scanned.set(scope, new Set());
+          const pages = runtime.mobile
+            ? runtime.candidates(pending, input, scan.scanned.get(scope))
+            : pending;
+          const chunks = [];
+          let chunk = [],
+            size = 0;
+          for (const result of pages) {
+            const n = JSON.stringify(result).length;
+            if (runtime.mobile) {
+              chunks.push([result]);
+              continue;
+            }
+            if (size + n > 4400 && chunk.length) {
+              chunks.push(chunk);
+              chunk = [];
+              size = 0;
+            }
+            if (n > 4400) {
+              chunks.push([
+                {
+                  title: result.title?.slice(0, 280),
+                  url: result.url,
+                  summary: (result.summary || result.text || "").slice(0, 3100),
+                },
+              ]);
+              continue;
+            }
+            chunk.push(result);
+            size += n;
+          }
+          if (chunk.length) chunks.push(chunk);
+          for (const [index, batch] of chunks.entries()) {
             signal.throwIfAborted();
-            if (e.modelFailure) throw e;
-            errors++;
+            progress(
+              "Qwen · " +
+                (index + 1) +
+                "/" +
+                chunks.length +
+                " · " +
+                new URL(batch[0].url).hostname.replace(/^www\./, ""),
+            );
+            attempts++;
+            try {
+              const parsed = parse(
+                await ask(
+                  prompt +
+                    " Используй только эти материалы и их точные ссылки. Верни все подходящие записи. " +
+                    JSON.stringify(batch),
+                  { mode, input, job, batch },
+                ),
+              );
+              const output = clean(
+                {
+                  items: adapt(
+                    runtime.mobile ? runtime.attach(parsed, batch[0]) : parsed,
+                    input,
+                    job,
+                  ),
+                },
+                new Set(batch.map((x) => url(x.url))),
+              );
+              rows.push(...output);
+              scan.emit(output);
+            } catch (e) {
+              signal.throwIfAborted();
+              if (e.modelFailure) scan.failed(e);
+              errors++;
+            }
           }
         }
-        if (!chunks.length || errors === chunks.length)
+        if (attempts && errors === attempts && !rows.length)
           throw Error("Qwen не вернула список результатов.");
         return { items: rows, partial: errors > 0 };
       }

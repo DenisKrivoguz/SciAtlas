@@ -47,7 +47,7 @@ final class QwenClient {
                 if(current!=session||stop.get()) throw new IOException("Остановлено");
                 channel.send(m);
             }
-            Bundle response=result.get(page?60:180,TimeUnit.SECONDS);
+            Bundle response=result.get(180,TimeUnit.SECONDS);
             if(response.containsKey("error"))throw new IOException(response.getString("error"));
             return response.getString("text");
         } catch(TimeoutException timeout) {

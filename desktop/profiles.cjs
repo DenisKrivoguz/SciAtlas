@@ -256,23 +256,41 @@ async function profiles({ mode, value }) {
     const stats = author(await alex("authors/" + q, {})),
       papers = [];
     let partial = false;
-    for (let page = 1; page <= 20; page++) {
+    // Cursor pagination is independent of page size and the offset ceiling.
+    let cursor = "*";
+    const visited = new Set(),
+      ids = new Set();
+    while (cursor && !visited.has(cursor)) {
+      visited.add(cursor);
       let data;
       try {
         data = await alex("works", {
           filter: "author.id:" + q,
           select: "id,title",
           per_page: 100,
-          page,
+          cursor,
         });
+        if (!Array.isArray(data.results))
+          throw Error("Нет списка публикаций OpenAlex");
       } catch (e) {
         if (!papers.length) throw e;
         partial = true;
         break;
       }
-      papers.push(...data.results.map((x) => x.title).filter(Boolean));
-      if (data.results.length < 100 || page * 100 >= data.meta.count) break;
-      if (page === 20) partial = true;
+      const before = ids.size;
+      for (const x of data.results) {
+        const key = x.id || x.title;
+        if (!key || ids.has(key)) continue;
+        ids.add(key);
+        if (x.title) papers.push(x.title);
+      }
+      const total = data.meta?.count;
+      if (Number.isFinite(total) && ids.size >= total) break;
+      cursor = data.meta?.next_cursor;
+      if (!cursor || visited.has(cursor) || before === ids.size) {
+        partial = Number.isFinite(total) ? ids.size < total : !!cursor;
+        break;
+      }
     }
     return { stats, papers, partial };
   }
@@ -282,7 +300,7 @@ async function profiles({ mode, value }) {
     const papers = [];
     let m,
       partial = false;
-    for (let offset = 0; offset < 2000; offset += 100) {
+    for (let offset = 0; ; offset += 100) {
       let html;
       try {
         html = await get(
@@ -316,7 +334,6 @@ async function profiles({ mode, value }) {
         )
       )
         break;
-      if (offset === 1900) partial = true;
     }
     return {
       papers,

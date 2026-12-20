@@ -154,7 +154,23 @@ try {
   await p.getByText("Создать план поездки").click();
   await btn("Создать черновик");
   await btn("Фильтры поездки");
+  const mixed = p.getByRole("checkbox", {
+    name: "Поезд + самолёт",
+    exact: true,
+  });
+  await field("Откуда", "Ростов-на-Дону");
+  assert.ok(await mixed.isChecked());
+  await snap("rostov-route");
+  await mixed.uncheck();
+  assert.equal(await p.getByLabel("Город пересадки").count(), 0);
+  await p.keyboard.press("Escape");
+  await btn("Фильтры поездки");
+  assert.ok(!(await mixed.isChecked()));
   await field("Откуда", "Казань");
+  await mixed.check();
+  await field("Город пересадки", "Тула");
+  await mixed.uncheck();
+  assert.equal(await p.getByLabel("Город пересадки").count(), 0);
   await p.keyboard.press("Escape");
   assert.equal(await p.locator(".tripFilters:popover-open").count(), 0);
   await p.getByText("Расходы и экспорт").click();
@@ -326,13 +342,13 @@ try {
   await app.evaluate(({ ipcMain }) => {
     ipcMain.removeHandler("checkUpdate");
     ipcMain.handle("checkUpdate", () => ({
-      version: "0.8.1",
+      version: "0.8.2",
       size: 128000000,
     }));
   });
   await btn("Настройки");
   await btn("Проверить обновления");
-  await p.getByRole("button", { name: /Скачать 0.8.1/ }).waitFor();
+  await p.getByRole("button", { name: /Скачать 0.8.2/ }).waitFor();
   await p.getByText("Проверять обновления при запуске").click();
   await snap("updates8");
   const about = p.getByRole("region", { name: "О приложении" });

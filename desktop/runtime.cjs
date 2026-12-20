@@ -314,7 +314,7 @@ async function local(signal, progress) {
         const r = await fetch(base + "/v1/chat/completions", {
           headers,
           method: "POST",
-          signal,
+          signal: AbortSignal.any([signal, AbortSignal.timeout(240000)]),
           body: JSON.stringify({
             model: "local",
             messages: [{ role: "user", content: prompt + "\n/no_think" }],

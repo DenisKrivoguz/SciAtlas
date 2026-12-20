@@ -86,9 +86,9 @@ window.atlas = {
       signal: AbortSignal.timeout(20000),
     });
     if (!r.ok) throw Error("ORCID не предоставил данные");
-    return (await r.json()).group
-      .flatMap((g) => g["work-summary"]?.[0]?.title?.title?.value || [])
-      .slice(0, 2000);
+    return (await r.json()).group.flatMap(
+      (g) => g["work-summary"]?.[0]?.title?.title?.value || [],
+    );
   },
   refreshTrip: (input) => find(input, AbortSignal.timeout(26000)),
   refreshEvents: async (input) => {
@@ -96,10 +96,10 @@ window.atlas = {
       input.group === "funds"
         ? input
         : { ...input, group: "events", region: "", extra: "" };
-    const items = await supplements(criteria, AbortSignal.timeout(110000));
+    const items = await supplements(criteria, new AbortController().signal);
     const events = clean({ items: adapt({ items }, criteria, { code: "RU" }) });
     if (criteria.group === "events")
-      await enrich(events, AbortSignal.timeout(45000));
+      await enrich(events, new AbortController().signal);
     return events;
   },
   eventFacts: async ({ source, references }) => {
@@ -115,11 +115,13 @@ window.atlas = {
   run: async (task) => {
     if (current) throw Error("Уже выполняется запрос");
     const ctl = (current = new AbortController());
-    const limited = task.mode === "search" && task.settings.engine === "qwen";
-    const timer = setTimeout(
-      () => ctl.abort("timeout"),
-      task.mode === "pull" ? 10800000 : limited ? 180000 : 7200000,
-    );
+    const timer =
+      task.mode === "search"
+        ? null
+        : setTimeout(
+            () => ctl.abort("timeout"),
+            task.mode === "pull" ? 10800000 : 7200000,
+          );
     ctl.signal.addEventListener("abort", () => Sci.cancel());
     try {
       if (task.mode === "pull")
@@ -133,14 +135,12 @@ window.atlas = {
       if (ctl.signal.aborted)
         throw Error(
           ctl.signal.reason === "timeout"
-            ? limited
-              ? "Поиск остановлен через 3 минуты. Найденные объявления сохранены."
-              : "Время ожидания истекло"
+            ? "Время ожидания истекло"
             : "Задача остановлена",
         );
       throw error;
     } finally {
-      clearTimeout(timer);
+      if (timer !== null) clearTimeout(timer);
       current = null;
     }
   },

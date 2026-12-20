@@ -87,28 +87,36 @@ async function ministryCalls(input, signal, page, direct, emit) {
     input.extra?.trim()
   )
     return [];
-  const rows = direct(catalog, await page(catalog, signal))
-    .slice(0, 8)
-    .filter((x) => {
-      const y = Number(x.summary.match(/Гранты (20\d\d)/)?.[1]);
-      return (
-        !y ||
-        (y >= Number(input.from?.slice(0, 4) || 0) - 1 &&
-          y <= Number(input.to?.slice(0, 4) || 9999))
-      );
-    });
-  const res = await Promise.allSettled(
-    rows.map(async ({ url }) => {
-      const row = readCall(await page(url, signal), url, input);
-      if (row && !signal.aborted) emit([row]);
-      return row;
+  const rows = direct(catalog, await page(catalog, signal)).filter((x) => {
+    const y = Number(x.summary.match(/Гранты (20\d\d)/)?.[1]);
+    return (
+      !y ||
+      (y >= Number(input.from?.slice(0, 4) || 0) - 1 &&
+        y <= Number(input.to?.slice(0, 4) || 9999))
+    );
+  });
+  const calls = [];
+  let next = 0,
+    success = false;
+  await Promise.all(
+    Array.from({ length: 3 }, async () => {
+      while (next < rows.length && !signal.aborted) {
+        const { url } = rows[next++];
+        try {
+          const row = readCall(await page(url, signal), url, input);
+          success = true;
+          if (row && !signal.aborted) {
+            calls.push(row);
+            emit([row]);
+          }
+        } catch {
+          signal.throwIfAborted();
+        }
+      }
     }),
   );
   signal.throwIfAborted();
-  if (!rows.length || res.every((r) => r.status === "rejected"))
-    throw Error("Не удалось прочитать объявления Минобрнауки");
-  return res.flatMap((r) =>
-    r.status === "fulfilled" && r.value ? [r.value] : [],
-  );
+  if (!success) throw Error("Не удалось прочитать объявления Минобрнауки");
+  return calls;
 }
 module.exports = { catalog, readCall, ministryCalls };

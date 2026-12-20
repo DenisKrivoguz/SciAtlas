@@ -117,6 +117,11 @@ test("Direct-only search omits transfer calls and empty sources never fabricate 
   };
   assert.deepEqual(await find(f, AbortSignal.timeout(2000)), []);
   assert.equal(requests.length, 4);
+  await find(
+    { ...f, direct: false, mixed: false, via: "Краснодар" },
+    AbortSignal.timeout(2000),
+  );
+  assert.equal(requests.length, 8);
   await find({ ...f, direct: false }, AbortSignal.timeout(2000));
   assert.equal(requests.filter((u) => u.includes("c35")).length, 4);
 });
@@ -268,5 +273,24 @@ test("Direct grant calls use application deadlines, ignore closed calls outside 
   assert.equal(
     (await run({ from: "2026-01-01", to: "2026-12-31" })).saved[0].deadline,
     "2026-10-31",
+  );
+});
+
+test("Mixed routes default to Rostov, honor opt-out, suppress stale transfers and support any manual hub", () => {
+  const { mixedRoute } = require("../src/tripPlan.ts");
+  const t = { from: "Ростов-на-Дону", to: "Москва" };
+  assert.ok(mixedRoute(t));
+  assert.ok(mixedRoute({ ...t, from: "Казань", to: "Rostov-on-Don" }));
+  assert.ok(!mixedRoute({ ...t, from: "Ростов" }));
+  assert.ok(!mixedRoute({ ...t, from: "Санкт-Петербург" }));
+  const off = params({ ...t, mixed: false, via: "Сочи", airFirst: true });
+  assert.equal(off.mixed, false);
+  assert.equal(off.via, undefined);
+  assert.equal(off.airFirst, undefined);
+  assert.ok(!mixedRoute({ ...t, train: false, mixed: true }));
+  assert.ok(!mixedRoute({ ...t, direct: true, mixed: true }));
+  assert.equal(
+    params({ ...t, from: "Казань", mixed: true, via: "Тула" }).via,
+    "Тула",
   );
 });
