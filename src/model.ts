@@ -360,7 +360,7 @@ export function calendarFile() {
   return [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
-    "PRODID:-//SciAtlas//RU",
+    "PRODID:-//SciQuest//RU",
     ...schedule().flatMap(({ item, label, date }) => [
       "BEGIN:VEVENT",
       "UID:" + item.id + "-" + encodeURIComponent(label) + "@sciatlas",

@@ -67,7 +67,6 @@ import {
   Empty,
   Link,
 } from "./ui";
-import { About } from "./About";
 import { Lookup } from "./Metrics";
 import {
   autoTags,
@@ -155,7 +154,7 @@ function Welcome() {
     <Modal
       title={
         [
-          "Добро пожаловать в SciAtlas",
+          "Добро пожаловать в SciQuest",
           "Научный помощник",
           "Научный профиль",
           "Темы и страны",
@@ -180,7 +179,7 @@ function Welcome() {
           <img src="./mark.png" width="102" alt="" />
           <h2>Конференции по вашим публикациям</h2>
           <p>
-            Выберите помощника и найдите свой профиль по ФИО или ORCID. SciAtlas
+            Выберите помощника и найдите свой профиль по ФИО или ORCID. SciQuest
             загрузит открытые публикации и предложит темы для поиска.
           </p>
         </div>
@@ -244,7 +243,7 @@ function Welcome() {
       )}
       <div className="row flex-wrap pt-3">
         <Button variant="ghost" onClick={close}>
-          {step === 3 ? "Открыть SciAtlas" : "Настроить позже"}
+          {step === 3 ? "Открыть SciQuest" : "Настроить позже"}
         </Button>
         <div className="grow" />
         {step > 0 && (
@@ -699,7 +698,10 @@ function App() {
             continue;
           attempts.set(x.id, Date.now());
           try {
-            const rows = await api.refreshTrip(params(t));
+            const rows = await api.refreshTrip({
+              ...params(t),
+              arriveBefore: t.fixedDeparture ? undefined : x.start,
+            });
             const now = db.entries.find((y) => y.id === x.id)?.trip;
             if (
               stopped ||
@@ -1070,10 +1072,10 @@ function App() {
               <DropdownMenu.Trigger
                 className="workspaceName"
                 data-slot="workspace"
-                aria-label="Меню SciAtlas"
+                aria-label="Меню SciQuest"
               >
                 <img alt="" src="./mark.png" width="23" height="23" />
-                <span>SciAtlas</span>
+                <span>SciQuest</span>
                 <ChevronsUpDown className="ml-auto" />
               </DropdownMenu.Trigger>
               <DropdownMenu.Portal>
@@ -1084,7 +1086,7 @@ function App() {
                   align="start"
                 >
                   <DropdownMenu.Label>
-                    {data.profile.name || data.profile.latin || "SciAtlas"}
+                    {data.profile.name || data.profile.latin || "SciQuest"}
                   </DropdownMenu.Label>
                   {["profile", "settings"].map((k) => {
                     const [label, Icon] = pages[k];
@@ -1162,10 +1164,6 @@ function App() {
             )}
           </SidebarContent>
           <SidebarFooter className="bottom">
-            <About
-              profileLabel={pages.profile[0]}
-              open={(url) => api.open(url)}
-            />
             <SidebarMenu>
               {nav("profile")}
               {nav("settings")}
@@ -1236,7 +1234,7 @@ function App() {
                     <div className="row">
                       <Download />
                       <span>
-                        Доступна <b>SciAtlas {updates.next.version}</b>
+                        Доступна <b>SciQuest {updates.next.version}</b>
                       </span>
                       <button
                         className="textlink ml-auto"

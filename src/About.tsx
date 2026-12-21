@@ -10,15 +10,9 @@ const links = [
   },
 ];
 
-export function About({
-  open,
-  profileLabel,
-}: {
-  open?: (url: string) => void;
-  profileLabel: string;
-}) {
+export function About({ open }: { open?: (url: string) => void }) {
   return (
-    <section className="aboutSci" aria-label="О приложении">
+    <div className="aboutSci">
       {links.map(({ title, url, icon }) => (
         <a
           key={url}
@@ -33,13 +27,7 @@ export function About({
           }}
         >
           {icon === "sfedu.png" ? (
-            <div
-              className="brandWidth"
-              data-label={profileLabel}
-              aria-hidden="true"
-            >
-              <img className="university" src={"./" + icon} alt="" />
-            </div>
+            <img className="university" src={"./" + icon} alt="" />
           ) : (
             <>
               <img src={"./" + icon} width={17} height={17} alt="" />
@@ -48,6 +36,6 @@ export function About({
           )}
         </a>
       ))}
-    </section>
+    </div>
   );
 }

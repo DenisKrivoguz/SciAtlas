@@ -153,9 +153,9 @@ main {
 .group {
   margin: 0 0 18px;
 }
-.bottom {
+.bottom > [data-sidebar="menu"] {
   border-top: 1px solid var(--rule);
-  padding-top: 10px;
+  padding-top: 6px;
 }
 h1,
 h2,
@@ -1370,9 +1370,6 @@ progress {
   color: var(--sub);
   margin-top: 3px;
 }
-.offerLine:has(input:checked) {
-  background: color-mix(in srgb, var(--blue) 7%, transparent);
-}
 .offerCost {
   text-align: right;
   white-space: nowrap;
@@ -1741,9 +1738,6 @@ progress {
 .tripOffers .offerLine:hover {
   background-color: var(--hover);
 }
-.tripOffers .offerLine:has(input:checked) {
-  background-color: color-mix(in srgb, var(--blue) 9%, transparent);
-}
 .tripOffers h4 {
   margin-top: 14px;
 }
@@ -1910,9 +1904,6 @@ progress {
   font-variant-numeric: tabular-nums;
   color: var(--blue);
 }
-.tripOffers .offerLine:has(input:checked) .fare:not(.estimate) {
-  color: var(--blue);
-}
 @container (max-width:570px) {
   .tripOffers .offerLine:has(.coachSelect) {
     flex-wrap: wrap;
@@ -1994,24 +1985,91 @@ progress {
   font-weight: 500;
   gap: 4px;
 }
-.aboutSci {
+
+.settingsPanel {
+  container-type: inline-size;
+}
+.releaseBlock {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 10px 16px;
+  border-top: 1px solid var(--rule);
+  padding-top: 18px;
+  margin-top: 6px;
+}
+.releaseIdentity {
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0;
+  align-items: center;
+  gap: 12px;
+}
+.releaseIdentity img {
+  border-radius: 9px;
+  flex-shrink: 0;
+}
+.releaseIdentity h3 {
+  margin: 0 0 3px;
+}
+.releaseIdentity small {
+  color: var(--sub);
+}
+.releaseBlock .aboutSci {
+  grid-column: 2;
+  grid-row: 1/3;
+  align-self: start;
+}
+.releaseBlock > .check,
+.releaseBlock > [role="status"] {
+  grid-column: 1/-1;
+}
+@container (max-width:540px) {
+  .releaseBlock {
+    gap: 12px 6px;
+  }
+  .releaseBlock .aboutSci {
+    grid-row: 1;
+  }
+  .releaseActions {
+    grid-column: 1/-1;
+  }
+  .releaseIdentity {
+    gap: 8px;
+  }
+  .releaseIdentity img {
+    width: 32px;
+    height: 32px;
+  }
+  .releaseIdentity h3 {
+    font-size: 14px;
+  }
+}
+@container (max-width:325px) {
+  .releaseIdentity img {
+    display: none;
+  }
+  .releaseBlock .aboutSci a {
+    padding-inline: 3px;
+  }
+}
+.aboutSci {
+  display: grid;
+  grid-template-columns: max-content;
+  justify-content: start;
+  align-items: center;
+  gap: 1px;
+  padding-block: 4px;
 }
 .aboutSci a {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
-  gap: 9px;
-  min-height: 28px;
+  min-height: 27px;
   padding: 2px 9px;
-  border-radius: 7px;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
   color: var(--fg);
-  font-size: 13px;
-  font-weight: 450;
   text-decoration: none;
+  border-radius: 6px;
 }
 .aboutSci a:hover {
   background: var(--hover);
@@ -2021,39 +2079,11 @@ progress {
   height: 16px;
   object-fit: contain;
 }
-.frame:not(.mini) .brandWidth {
-  margin-inline-start: 25px;
-}
-.brandWidth {
-  max-width: 100%;
-  letter-spacing: -0.01em;
-}
-.brandWidth::before {
-  content: attr(data-label);
-  display: block;
-  white-space: nowrap;
-  visibility: hidden;
-  height: 0;
-}
 .aboutSci img.university {
-  display: block;
   width: 0;
   min-width: 100%;
   height: auto;
   aspect-ratio: 1604/518;
-}
-.mini .brandWidth {
-  width: 38px;
-}
-.mini .brandWidth::before {
-  content: none;
-}
-.mini .aboutSci a {
-  justify-content: center;
-  padding-inline: 0;
-}
-.mini .aboutSci span {
-  display: none;
 }
 .notice .processText {
   min-width: 0;
@@ -2142,6 +2172,18 @@ button[data-slot] {
   padding-block: 4px;
   flex-wrap: wrap;
 }
+.eventFilters {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+}
+.eventFilters select {
+  min-width: 0;
+  flex: 1 1 auto;
+}
 .resultHeading .agencySelect:last-child {
   margin-left: auto;
 }
@@ -2215,7 +2257,7 @@ nav .links {
   padding-block: 4px 12px;
 }
 nav .bottom {
-  padding-top: 6px;
+  padding-top: 0;
 }
 nav button.nav,
 nav .workspaceName {
@@ -2564,15 +2606,42 @@ nav .workspaceName svg {
   container-type: inline-size;
 }
 .ticketStrip {
+  scrollbar-width: thin;
   display: flex;
   overflow-x: auto;
   gap: 12px;
   scroll-snap-type: x proximity;
   padding: 3px 2px 6px;
 }
+.ticketSlot {
+  position: relative;
+  flex: 0 0 min(348px, 94%);
+  scroll-snap-align: start;
+}
+.ticketSlot .ticketMenu {
+  position: absolute;
+  right: 5px;
+  top: 3px;
+  min-height: 30px;
+  width: 32px;
+  padding: 4px;
+  color: var(--sub);
+}
+.ticketMenu svg {
+  width: 18px;
+  height: 18px;
+}
+.ticketMenu:hover,
+.ticketMenu[data-state="open"] {
+  background: var(--active);
+}
+.removeTrip {
+  color: var(--danger);
+}
 .routeTicket {
   display: grid;
-  flex: 0 0 min(366px, 94%);
+  width: 100%;
+  height: 100%;
   grid-template-columns: minmax(0, 1fr) 91px;
   text-align: left;
   padding: 0;
@@ -2580,14 +2649,14 @@ nav .workspaceName svg {
   overflow: hidden;
   border: 1px solid var(--rule);
   border-radius: 13px;
-  scroll-snap-align: start;
-  min-height: 96px;
+  min-height: 80px;
   align-items: stretch;
   box-shadow: none;
 }
 .routeTicket[aria-pressed="true"] {
   border-color: var(--blue);
-  background: color-mix(in srgb, var(--blue) 5%, var(--paper));
+  box-shadow: inset 3px 0 var(--blue);
+  background: var(--paper);
 }
 .ticketBody {
   display: grid;
@@ -2597,6 +2666,7 @@ nav .workspaceName svg {
   padding: 16px;
 }
 .ticketBody strong {
+  white-space: normal;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -2625,6 +2695,7 @@ nav .workspaceName svg {
   color: var(--sub);
 }
 .ticketStub small {
+  padding-top: 21px;
   font-weight: 550;
   font-size: 11px;
   max-width: 100%;
@@ -2651,22 +2722,138 @@ nav .workspaceName svg {
   padding: 0;
   min-height: 22px;
   color: var(--sub);
-  margin-top: -9px;
+  align-self: center;
 }
 .tripDesk .eventShortcut svg {
   flex-shrink: 0;
 }
+.tripOffers .routeModes {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 16px 0 10px;
+  flex-wrap: wrap;
+}
+.routeModes button {
+  font-size: 12px;
+  padding: 6px 9px;
+  font-weight: 540;
+  color: var(--sub);
+  gap: 6px;
+}
+.routeModes button span {
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+}
+.routeModes button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--blue) 10%, var(--paper));
+  color: var(--blue);
+}
+.routeModes button[data-mode="Поезд"][aria-pressed="true"] {
+  color: light-dark(#116564, #78d4de);
+  background: light-dark(#e4f4f4, #1c3e43);
+}
+.routeModes button[data-mode="Самолёт"][aria-pressed="true"] {
+  color: light-dark(#513bac, #c2b9ff);
+  background: light-dark(#efecfd, #363153);
+}
+.routeModes > small {
+  margin-inline-start: auto;
+}
 .tripOffers .offerLine {
   border: 1px solid var(--rule);
   border-radius: 12px;
-  padding: 13px 15px;
-  margin-top: 9px;
-  min-height: 72px;
+  padding: 12px 15px;
+  margin-top: 10px;
+  min-height: 68px;
   gap: 14px;
 }
-.tripOffers .offerLine:has(:checked) {
-  border-color: var(--blue);
-  background-color: color-mix(in srgb, var(--blue) 5%, var(--paper));
+.tripOffers .offerLine:has(input:checked) {
+  border-color: var(--rule);
+  box-shadow: inset 3px 0 var(--blue);
+}
+.tripOffers .offerLine:has(.transferDetails[aria-expanded="true"]) {
+  border-color: color-mix(in srgb, var(--fg) 25%, var(--rule));
+}
+.tripOffers .transportRow {
+  padding: 10px 12px;
+  min-height: 60px;
+  border-radius: 9px;
+  gap: 12px;
+}
+.routeColumns {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(124px, 30%) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+.journeyPath {
+  min-width: 0;
+}
+.journeyPath .travelModes {
+  font-size: 13px;
+  font-weight: 550;
+  gap: 6px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.journeyPath .travelModes svg {
+  flex: none;
+}
+.journeyPath .travelModes svg:not(.travelIcon) {
+  width: 12px;
+}
+.journeyTime small,
+.journeyPath small {
+  font-size: 12px;
+}
+.tripOffers .transportRow .offerCost {
+  min-width: 95px;
+}
+.tripOffers .transportRow .offerCost .fare.unpriced {
+  font-size: 12px;
+  color: var(--sub);
+  font-weight: 450;
+}
+.outDates {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--sub);
+  margin-top: 12px;
+}
+.outDates button.plain {
+  font-size: 12px;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 1px solid var(--rule);
+}
+.outDates button[aria-pressed="true"] {
+  color: var(--fg);
+  background: var(--fill);
+  font-weight: 600;
+}
+.tripOffers .outDates + .routeModes {
+  margin-top: 7px;
+}
+@container (max-width:740px) {
+  .routeColumns {
+    grid-template-columns: 1fr;
+    gap: 5px;
+  }
+  .routeColumns .journeyTime {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 6px;
+    align-items: baseline;
+  }
+  .journeyPath .travelModes {
+    font-size: 12px;
+  }
 }
 .tripOffers .offerLine label {
   gap: 12px;
@@ -2687,6 +2874,75 @@ nav .workspaceName svg {
   width: 14px;
   height: 14px;
 }
+.travelModes {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.travelModes > svg:not(.travelIcon) {
+  color: var(--sub);
+  width: 11px;
+}
+.tripOffers svg[aria-label="Поезд"] {
+  color: light-dark(#116564, #78d4de);
+}
+.tripOffers svg[aria-label="Самолёт"] {
+  color: light-dark(#513bac, #c2b9ff);
+}
+.arrivalNotice {
+  display: flex;
+  align-items: center;
+  gap: 4px 10px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  margin-block: 4px 10px;
+  background: light-dark(#fff6e6, #372c20);
+  border-radius: 8px;
+}
+.arrivalNotice button.plain {
+  font-size: inherit;
+  font-weight: 600;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  padding: 0;
+}
+.arrivalNotice,
+.tripOffers .offerLine .lateArrival,
+.expiredTrip {
+  color: light-dark(#97450a, #ffc997);
+  font-weight: 500;
+  font-size: 12px;
+}
+.stopover {
+  display: flex;
+  align-items: center;
+  font-size: 12px;
+  gap: 7px;
+  color: var(--sub);
+  background: var(--fill);
+  border-radius: 6px;
+  padding: 6px 10px;
+}
+.stopover svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+@container (max-width:540px) {
+  .tripOffers .routeModes {
+    gap: 3px;
+  }
+  .tripOffers .routeModes button {
+    gap: 4px;
+    padding: 5px 6px;
+    font-size: 12px;
+    min-height: 34px;
+  }
+  .tripOffers .routeModes small {
+    display: none;
+  }
+}
 .tripOffers .offerLine:has(.transferDetails) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -2696,15 +2952,54 @@ nav .workspaceName svg {
     grid-template-columns: minmax(0, 1fr) auto auto;
   }
 }
-.transferDetails summary {
+.tripOffers button.transferDetails,
+.tripOffers button.foldTrip {
   color: var(--blue);
-  cursor: pointer;
   font-size: 12px;
+  min-height: 32px;
+  gap: 4px;
+  justify-self: end;
+  padding: 4px 6px;
+  white-space: nowrap;
 }
-.transferDetails[open] {
+.tripOffers button.transferDetails {
+  width: 101px;
+  justify-content: space-between;
+}
+.transferDetails svg,
+.foldTrip svg {
+  width: 14px;
+  height: 14px;
+}
+.transferDetails[aria-expanded="true"] svg,
+.foldTrip svg {
+  transform: rotate(180deg);
+}
+.transferPanel {
   grid-column: 1/-1;
   border-top: 1px dashed var(--rule);
-  padding-top: 10px;
+  padding-top: 6px;
+}
+.transferPanel[hidden] {
+  display: none;
+}
+.transferEnd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px solid var(--rule);
+  padding-top: 6px;
+}
+.transferEnd button {
+  flex-shrink: 0;
+}
+.transferLeg .legEstimate a {
+  font-size: inherit;
+  display: inline;
+}
+.transferLeg .legEstimate svg {
+  display: none;
 }
 .transferLeg {
   display: flex;
@@ -2713,9 +3008,42 @@ nav .workspaceName svg {
   padding-block: 8px;
   flex-wrap: wrap;
 }
-.transferLeg > div {
+.transferLeg .legTime {
+  width: clamp(140px, 22%, 200px);
+}
+.transferLeg .legStations {
   flex: 1;
-  min-width: 110px;
+  min-width: 115px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.transferLeg .legStations small {
+  font-weight: 400;
+}
+@container (max-width:620px) {
+  .transferLeg {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 4px 8px;
+  }
+  .transferLeg .legTime {
+    width: auto;
+  }
+  .transferLeg .legStations {
+    grid-column: 2;
+    grid-row: 2;
+    min-width: 0;
+  }
+  .transferLeg > .fare,
+  .transferLeg > small {
+    grid-row: 1;
+    grid-column: 3;
+    text-align: right;
+  }
+  .transferLeg > a {
+    grid-column: 3;
+    grid-row: 2;
+  }
 }
 .transferLeg b {
   font-variant-numeric: tabular-nums;
@@ -2760,13 +3088,159 @@ nav .workspaceName svg {
   .tripOffers .offerLine:has(.transferDetails) {
     grid-template-columns: minmax(0, 1fr);
   }
-  .transferDetails summary {
-    margin-left: 26px;
+  .tripOffers button.transferDetails {
+    min-height: 36px;
+  }
+  .tripOffers .offerLine:has(.transferDetails):has(.coachSelect) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .tripOffers .offerLine:has(.transferDetails):has(.coachSelect) label {
+    grid-column: 1/-1;
+  }
+  .transferLeg .legEstimate {
+    line-height: 1.45;
   }
   .tripOffers .offerLine .transferTimes {
     font-size: 14px;
   }
   .tripOffers .offerCost .fare {
     font-size: 13px;
+  }
+}
+
+.carrierMarks {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.carrierMark {
+  font-size: 10px;
+  font-weight: 600;
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  color: var(--sub);
+}
+.offerLine .carrierMark img {
+  width: 24px;
+  height: 24px;
+  background: white;
+  object-fit: contain;
+  border-radius: 6px;
+}
+.offerLine .carrierMark.railway img {
+  width: 36px;
+  height: 20px;
+  background: none;
+  border-radius: 0;
+}
+@container (740px < width <= 850px) {
+  .transportRow:has(.coachSelect):has(.transferDetails) label > .carrierMarks {
+    display: none;
+  }
+}
+@container (max-width:740px) {
+  .transferLeg .carrierMarks {
+    display: none;
+  }
+  .transportRow:has(.transferDetails) label:has(.carrierMarks) {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr) auto;
+  }
+  .transportRow:has(.transferDetails) label > .carrierMarks {
+    display: inline-flex;
+    grid-row: 1;
+    grid-column: 3;
+    justify-self: end;
+  }
+  .transportRow:has(.transferDetails)
+    label:has(.carrierMarks)
+    .carrierMarks
+    .carrierMark:nth-child(n + 4) {
+    display: none;
+  }
+  .transportRow:has(.transferDetails) label:has(.carrierMarks) .routeColumns {
+    grid-row: 1/3;
+    grid-column: 2;
+  }
+  .transportRow:has(.transferDetails) label:has(.carrierMarks) .offerCost {
+    grid-row: 2;
+    grid-column: 3;
+  }
+  .transportRow:has(.transferDetails) label:has(.carrierMarks) input {
+    grid-row: 1/3;
+  }
+}
+@container (max-width:430px) {
+  .transportRow:not(:has(.transferDetails)) label:has(.carrierMarks) {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr) auto;
+  }
+  .transportRow label:has(.carrierMarks) > .routeColumns {
+    grid-row: 1/3;
+    grid-column: 2;
+  }
+  .transportRow label:has(.carrierMarks) > .carrierMarks {
+    grid-row: 1;
+    grid-column: 3;
+    justify-self: end;
+  }
+  .transportRow label:has(.carrierMarks) > .offerCost {
+    grid-row: 2;
+    grid-column: 3;
+  }
+  .transportRow label:has(.carrierMarks) > input {
+    grid-row: 1/3;
+  }
+}
+
+.scroll:has(.tripDesk) {
+  scrollbar-gutter: stable;
+}
+.tripOffers .stayNotice {
+  display: block;
+  margin: 10px 0 4px;
+  line-height: 1.45;
+}
+.tripOffers .stayInfo strong,
+.tripOffers .stayInfo small {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.tripOffers .stayInfo small {
+  -webkit-line-clamp: 1;
+}
+
+@media (max-width: 540px) {
+  .tripOffers .stayRow {
+    position: relative;
+    padding-bottom: 44px;
+  }
+  .tripOffers .stayRow label {
+    align-items: center;
+  }
+  .tripOffers .stayRow .stayInfo strong {
+    -webkit-line-clamp: 3;
+  }
+  .tripOffers .stayRow .offerCost {
+    position: absolute;
+    left: 12px;
+    bottom: 10px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .tripOffers .stayRow > a,
+  .tripOffers .stayRow > button {
+    position: absolute;
+    right: 12px;
+    bottom: 6px;
+    min-height: 32px;
+    display: flex;
+    align-items: center;
   }
 }

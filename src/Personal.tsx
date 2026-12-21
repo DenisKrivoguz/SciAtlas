@@ -72,7 +72,7 @@ export function Settings({ compact = false }) {
     };
   }, [busy, s?.login]);
   return (
-    <div className="stack">
+    <div className="stack settingsPanel">
       <div className="grid grid-cols-2 gap-3">
         {[
           ["codex", "ChatGPT", mobile ? "Вход через браузер" : "Codex", Cloud],
@@ -137,7 +137,7 @@ export function Settings({ compact = false }) {
           <div className="row flex-wrap">
             {!s.login && (
               <small>
-                Для запросов разрешите SciAtlas использовать лимит тарифа
+                Для запросов разрешите SciQuest использовать лимит тарифа
                 ChatGPT.
               </small>
             )}
@@ -252,7 +252,6 @@ export function Settings({ compact = false }) {
             ]}
             on={(v) => update("refresh", v)}
           />
-          <Updates state={updates} />
           <h3>Оформление и данные</h3>
           <Field
             label="Тема"
@@ -285,6 +284,7 @@ export function Settings({ compact = false }) {
               Первый запуск
             </button>
           </div>
+          <Updates state={updates} />
         </>
       )}
     </div>

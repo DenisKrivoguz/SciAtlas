@@ -25,7 +25,13 @@ function segments(html) {
 }
 const { decodeHtml } = require("./profiles.cjs");
 const { resolveCity, distance, abroad } = require("./places.cjs");
+const { connection, flightPrice } = require("./connections.cjs");
+const { tripCity, stayEstimates, liveStays } = require("./stays.cjs");
 const cities = {
+  гуанчжоу: [21431, "guangzhou"],
+  чанша: [20895, "changsha"],
+  пекин: [10590, "beijing"],
+  шанхай: [10599, "shanghai"],
   ереван: [10262, "yerevan"],
   челябинск: [56, "chelyabinsk"],
   барнаул: [197, "barnaul"],
@@ -72,9 +78,27 @@ function city(str = "") {
     : [];
 }
 const ru = (d) => d.split("-").reverse().join(".");
-function timetable(html, url, mode, leg, date, a, b, limit = 6) {
+function timetable(
+  html,
+  url,
+  mode,
+  leg,
+  date,
+  a,
+  b,
+  limit = 6,
+  transfers = false,
+  bag = false,
+) {
   const list = [];
   for (const x of segments(html)) {
+    if (x.isTransfer) {
+      if (mode === "plane" && transfers) {
+        const flight = connection(x, url, leg, date, a, b, bag);
+        if (flight) list.push(flight);
+      }
+      continue;
+    }
     if (
       x.transport?.code !== mode ||
       x.stationFrom?.settlementId !== a ||
@@ -101,6 +125,12 @@ function timetable(html, url, mode, leg, date, a, b, limit = 6) {
       leg,
       category,
       number: x.number,
+      startStation: x.stationFrom.id,
+      endStation: x.stationTo.id,
+      fromCity: x.stationFrom.settlement?.title,
+      toCity: x.stationTo.settlement?.title,
+      carrier: x.company?.title,
+      ...(mode === "plane" ? flightPrice(x, bag) : {}),
       departure: x.departureLocalDt,
       arrival: x.arrivalLocalDt,
       date,
@@ -220,9 +250,101 @@ function hotels(html, depart, back, slug, origin) {
     .filter(Boolean);
 }
 
-const { combine, priceRows } = require("./fares.cjs");
-async function find(input, signal) {
+const { combine, priceRows, estimateFlights } = require("./fares.cjs");
+// Retain the requested dates for the original search, return trip and hotel.
+// Only the outbound timetable needs to be retried for an earlier arrival.
+async function find(input, signal, progress = () => {}) {
+  const today = new Date().toLocaleDateString("sv-SE");
+  const rows = await planArrival(
+    input,
+    today,
+    signal,
+    async (depart, outboundOnly, modes = {}) => {
+      const args = outboundOnly
+        ? { ...input, ...modes, depart, hotel: false }
+        : input;
+      if (outboundOnly)
+        progress("Проверяю выезд " + ru(depart) + " к началу мероприятия");
+      return findDay(args, signal, outboundOnly);
+    },
+  );
+  if (input.plane && rows.length) {
+    await estimateFlights(rows, signal, progress);
+  }
+  return rows;
+}
+async function planArrival(input, today, signal, lookup) {
+  const rows = await lookup(input.depart, false);
+  const target = input.arriveBefore;
+  if (
+    !target ||
+    !/^\d{4}-\d\d-\d\d$/.test(target) ||
+    !Number.isFinite(Date.parse(target)) ||
+    (!input.plane && !input.train) ||
+    target <= today ||
+    input.depart <= today ||
+    input.depart > target ||
+    input.depart > input.back
+  )
+    return rows;
+  const dates = rows
+    .filter((o) => o.leg === "out" && o.arrival)
+    .map((o) => o.arrival.slice(0, 10))
+    .sort();
+  const timelyMode = (mode, list) =>
+    list.some(
+      (o) =>
+        o.leg === "out" &&
+        o.category === mode &&
+        o.arrival?.slice(0, 10) < target,
+    );
+  const wantsTrain =
+    rows.some((o) => o.leg === "out" && o.category === "Поезд") &&
+    !timelyMode("Поезд", rows);
+  if (dates[0] < target && !wantsTrain) return rows;
+  const prior = (d, n) =>
+    new Date(Date.parse(d) - n * 86400000).toISOString().slice(0, 10);
+  // A 2-day journey needs a 3-day lead if the start time is unknown.
+  const lead = dates.length
+    ? Math.max(
+        1,
+        1 + Math.round((Date.parse(dates[0]) - Date.parse(target)) / 86400000),
+      )
+    : 1;
+  const additional = [];
+  let railOnly = dates[0] < target;
+  for (const n of [lead, lead + 1]) {
+    const depart = prior(input.depart, n);
+    if (depart < today) break;
+    signal.throwIfAborted();
+    try {
+      const earlier = railOnly
+        ? await lookup(depart, true, { plane: false, via: "", mixed: false })
+        : await lookup(depart, true);
+      signal.throwIfAborted();
+      const timely = earlier.filter(
+        (o) =>
+          o.leg === "out" &&
+          o.arrival &&
+          o.arrival.slice(0, 10) < target &&
+          o.date === depart,
+      );
+      additional.push(...timely);
+      if (timely.length) {
+        if (!wantsTrain || timelyMode("Поезд", additional)) break;
+        railOnly = true;
+      }
+    } catch {
+      signal.throwIfAborted();
+    }
+  }
+  return [...additional, ...rows];
+}
+async function findDay(input, signal, outboundOnly) {
   const { from, to, depart, back } = input;
+  const today = new Date().toLocaleDateString("sv-SE");
+  if (back < today)
+    throw Error("Дата выезда прошла. Выберите новые даты поездки.");
 
   const check = AbortSignal.any([signal, AbortSignal.timeout(24000)]);
   const cache = new Map();
@@ -251,11 +373,22 @@ async function find(input, signal) {
       "&when=" +
       date;
     const h = await get(url);
-    const rows = timetable(h, url, mode, leg, date, x[0], y[0], 80);
+    const rows = timetable(
+      h,
+      url,
+      mode,
+      leg,
+      date,
+      x[0],
+      y[0],
+      80,
+      !input.direct,
+      input.bag,
+    );
     for (const r of rows) {
       r.from = x[0];
       r.to = y[0];
-      if (mode === "plane") {
+      if (mode === "plane" && !r.parts) {
         const flight = r.number.replace(/\s+/g, "-");
         const link = "https://travel.yandex.ru/avia/flights/" + flight + "/";
         if (/^[A-Z0-9]{2,3}-\d+[A-Z]?$/.test(flight) && h.includes(link))
@@ -280,7 +413,7 @@ async function find(input, signal) {
         : input.via
           ? [await resolveCity(input.via, city, get)]
           : [start[0], end[0]].includes(39)
-            ? [city("Краснодар"), city("Сочи")]
+            ? [city("Краснодар"), city("Сочи"), city("Москва")]
             : [];
     if (input.via && hubs.length && !hubs[0][0])
       throw Error(
@@ -292,33 +425,71 @@ async function find(input, signal) {
       ["out", depart, start, end],
       ["back", back, end, start],
     ]) {
+      if (date < today || (outboundOnly && leg !== "out")) continue;
       for (const via of hubs)
         if (via[0] && ![x[0], y[0]].includes(via[0])) {
           const airFirst = input.airFirst ?? (start[0] !== 39 && end[0] === 39);
           const fly = leg === "out" ? airFirst : !airFirst;
           tasks.push(
-            Promise.all([
-              route(leg, date, x, via, fly ? "plane" : "train"),
-              route(leg, date, via, y, fly ? "train" : "plane"),
-            ]).then(([a, b]) =>
-              combine(a, b, via[0]).map((r) => ({
-                ...r,
-                via: via[2][0].toUpperCase() + via[2].slice(1),
-              })),
-            ),
+            (async () => {
+              const first = await route(
+                leg,
+                date,
+                x,
+                via,
+                fly ? "plane" : "train",
+              );
+              if (!first.length) return [];
+              // Both Moscow and the southern rail hubs can require an overnight connection.
+              const days = new Set();
+              for (const r of first) {
+                for (const hours of [4, 10]) {
+                  const arrival = r.arrival;
+                  const wall = Date.parse(arrival.slice(0, 19) + "Z");
+                  if (Number.isFinite(wall))
+                    days.add(
+                      new Date(wall + hours * 3600000)
+                        .toISOString()
+                        .slice(0, 10),
+                    );
+                }
+              }
+              const second = await Promise.allSettled(
+                [...days].map((d) =>
+                  route(leg, d, via, y, fly ? "train" : "plane"),
+                ),
+              );
+              const next = second.flatMap((r) =>
+                r.status === "fulfilled" ? r.value : [],
+              );
+              return combine(
+                first,
+                next,
+                via[0],
+                via[2][0].toUpperCase() + via[2].slice(1),
+              );
+            })(),
           );
         }
       for (const mode of ["train", "plane"])
         if (input[mode])
           tasks.push(
             route(leg, date, x, y, mode).then((rows) =>
-              rows.slice(0, mode === "train" ? 64 : 6),
+              rows.slice(0, mode === "train" ? 64 : 24),
             ),
           );
     }
   }
   const slug = abroad[end[0]] || cities[end[2]]?.[1] || end[1];
-  if (input.hotel && slug && depart < back) {
+  const stayPage = tripCity(end);
+  if (input.hotel && depart >= today && depart < back) {
+    tasks.push(liveStays(end, depart, back, check));
+  }
+  if (input.hotel && stayPage && depart >= today && depart < back) {
+    tasks.push(
+      get(stayPage).then((h) => stayEstimates(h, stayPage, depart, back)),
+    );
+  } else if (input.hotel && slug && depart >= today && depart < back) {
     const url =
       "https://101hotels.com/" +
       (slug.includes("/") ? "" : "main/cities/") +
@@ -335,7 +506,7 @@ async function find(input, signal) {
   if (!tasks.length) {
     if (!end[0])
       throw Error(
-        "Город назначения не найден. Проверьте название, регион и соединение.",
+        "Город назначения не найден. Укажите в поле «Куда» только город и регион.",
       );
     if ((input.train || input.plane) && !start[0])
       throw Error(
@@ -352,7 +523,19 @@ async function find(input, signal) {
     throw Error(
       "Не удалось загрузить расписание и цены. Проверьте соединение и повторите поиск.",
     );
-  return rows.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+  const all = rows.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+  const hasStay = all.some((o) => o.leg === "hotel" && !o.estimate);
+  return all
+    .filter((o) => !hasStay || o.provider !== "Trip.com" || o.leg !== "hotel")
+    .filter(
+      (r) => r.leg !== "out" || !r.arrival || r.arrival.slice(0, 10) <= back,
+    )
+    .map((r) => (r.parts ? { ...r, category: "Пересадка" } : r))
+    .sort((a, b) => {
+      if (!a.parts || !b.parts) return Number(!!a.parts) - Number(!!b.parts);
+      const duration = (r) => Date.parse(r.arrival) - Date.parse(r.departure);
+      return a.parts.length - b.parts.length || duration(a) - duration(b);
+    });
 }
 function offers(data, input, allowed) {
   const list = [];
@@ -446,4 +629,4 @@ function offers(data, input, allowed) {
   }
   return list.slice(0, 18);
 }
-module.exports = { segments, timetable, hotels, find, offers };
+module.exports = { segments, timetable, hotels, find, offers, planArrival };

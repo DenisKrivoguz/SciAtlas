@@ -37,7 +37,7 @@ function attach(handle, win) {
       if (!file?.sha || file.version !== version)
         throw Error("Повторите проверку");
       const result = await dialog.showSaveDialog(win(), {
-        title: "Скачать SciAtlas " + version,
+        title: "Скачать SciQuest " + version,
         defaultPath: path.join(app.getPath("downloads"), file.name),
         filters: [{ name: "ZIP", extensions: ["zip"] }],
       });

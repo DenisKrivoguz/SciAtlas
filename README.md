@@ -1,6 +1,6 @@
 <img src="public/mark.png" width="72" align="right" alt="">
 
-# SciAtlas
+# SciQuest
 
 Конференции, гранты и научные поездки. Приложение для macOS, Windows и Android.
 

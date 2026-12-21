@@ -79,6 +79,16 @@ public class MainActivity extends Activity {
          JSONObject x=new JSONObject(params);
          Object result=true;
          switch(op){
+           case "stayPage":
+             String target=x.getString("url");
+             Uri source=Uri.parse(target);
+             if(!"https".equals(source.getScheme())||!Arrays.asList("ostrovok.ru","www.ozon.ru","travel.yandex.ru").contains(source.getAuthority())||
+                 !source.getPath().matches("/(hotel|hotels|travel/hotels/category)/[a-z0-9._/-]+")) throw new IOException("Недоступный адрес");
+             try(InputStream asset=getAssets().open("readStay.txt")){
+               String code=new Scanner(asset,"UTF-8").useDelimiter("\\A").next();
+               runOnUiThread(()->new StayLookup(id,source,code).start());
+             }
+             return;
            case "status":
              LocalModel active=local;
              result=user.status().put("qwen",active.ready()).put("supported",active.supported())
@@ -108,7 +118,7 @@ public class MainActivity extends Activity {
                if(exportId!=0){reply(id,false,"Сначала завершите сохранение");return;}
                exportId=id;exportText=text;
                try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                 .setType(ext.equals("ics")?"text/calendar":"text/plain").putExtra(Intent.EXTRA_TITLE,"SciAtlas."+ext),41);}
+                 .setType(ext.equals("ics")?"text/calendar":"text/plain").putExtra(Intent.EXTRA_TITLE,"SciQuest."+ext),41);}
                catch(Exception e){exportId=0;exportText=null;reply(id,false,"Не удалось открыть хранилище");}
              });return;
            default:throw new IOException("Неизвестная команда");
@@ -140,6 +150,62 @@ public class MainActivity extends Activity {
       });
     }
  }
+ // Public listings use a separate WebView without Sci or access to app files.
+ private final Set<StayLookup> stays=new HashSet<>();
+ private class StayLookup implements Runnable {
+   final int id;
+   final Uri source;
+   final String code;
+   final android.os.Handler timer=new android.os.Handler(android.os.Looper.getMainLooper());
+   WebView view;
+   StayLookup(int id,Uri source,String code){this.id=id;this.source=source;this.code=code;}
+   boolean allowed(Uri url){
+     return url!=null && "https".equals(url.getScheme()) && source.getAuthority().equals(url.getAuthority()) &&
+       source.getPath().equals(url.getPath());
+   }
+   void start(){
+     if(isDestroyed()||stays.size()>=3){reply(id,true,"[]");return;}
+     stays.add(this);
+     try{
+       view=new WebView(MainActivity.this);
+       WebSettings s=view.getSettings();
+       s.setAllowContentAccess(false);s.setAllowFileAccess(false);s.setJavaScriptEnabled(true);
+       s.setDomStorageEnabled(true);s.setCacheMode(WebSettings.LOAD_NO_CACHE);
+       s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+       view.setWebViewClient(new WebViewClient(){
+         @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){return r.isForMainFrame()&&!allowed(r.getUrl());}
+         @Override public boolean onRenderProcessGone(WebView w,RenderProcessGoneDetail d){finish("[]");return true;}
+       });
+       view.setDownloadListener((u,a,d,m,l)->{});
+       view.layout(0,0,1080,1800);
+       view.loadUrl(source.toString());
+       timer.postDelayed(()->finish("[]"),16500);
+       timer.postDelayed(this,1200);
+     }catch(Exception e){finish("[]");}
+   }
+   public void run(){
+     if(view==null)return;
+     String url=view.getUrl();
+     if(url==null||url.equals("about:blank")){timer.postDelayed(this,700);return;}
+     if(!allowed(Uri.parse(url))){finish("[]");return;}
+     view.evaluateJavascript(code,v->{
+       if(view==null)return;
+       try{
+         Object value=new JSONTokener(v).nextValue();
+         if(value instanceof String && ((String)value).length()<100000 && ((String)value).startsWith("[{")){
+           finish((String)value);return;
+         }
+       }catch(Exception ignored){}
+       timer.postDelayed(this,900);
+     });
+   }
+   void finish(String json){
+     if(!stays.remove(this))return;
+     timer.removeCallbacksAndMessages(null);
+     if(view!=null){view.destroy();view=null;}
+     if(!isDestroyed())reply(id,true,json);
+   }
+ }
  private static WebResourceResponse error(){
    return new WebResourceResponse("text/plain","utf-8",502,"Unavailable",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));
  }
@@ -156,7 +222,7 @@ public class MainActivity extends Activity {
     HttpsURLConnection c=(HttpsURLConnection)dest.openConnection();
     try{
       c.setConnectTimeout(10500);c.setReadTimeout(14000);c.setInstanceFollowRedirects(false);
-      c.setRequestProperty("User-Agent","SciAtlas-Android");
+      c.setRequestProperty("User-Agent","SciQuest-Android");
       if(host.equals("pub.orcid.org")||host.equals("api.github.com"))c.setRequestProperty("Accept","application/json");
       int status=c.getResponseCode();
       if(status>=300&&status<400)return request(new URL(dest,c.getHeaderField("Location")).toString(),left-1);
@@ -223,6 +289,7 @@ public class MainActivity extends Activity {
  private String themeMode="system";
  @Override public void onBackPressed(){web.evaluateJavascript("window.androidBack && window.androidBack()",v->{if(!"true".equals(v))moveTaskToBack(true);});}
  @Override protected void onDestroy(){
+   for(StayLookup lookup:new ArrayList<>(stays))lookup.finish("[]");
    user.cancelLogin();stop.set(true);workers.execute(()->{user.cancel();cancelModels();});workers.shutdown();
    qwen.close();inference.shutdown();web.destroy();web=null;super.onDestroy();
  }

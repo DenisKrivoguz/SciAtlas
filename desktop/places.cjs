@@ -8,6 +8,12 @@ const norm = (s) =>
     .replace(/[-_–\s]+/g, " ")
     .trim();
 const aliases = {
+  广州: "гуанчжоу",
+  广州市: "гуанчжоу",
+  长沙: "чанша",
+  长沙市: "чанша",
+  北京: "пекин",
+  上海: "шанхай",
   yerevan: "ереван",
   erevan: "ереван",
   երևան: "ереван",
@@ -64,7 +70,13 @@ async function resolveCity(query, lookup, get) {
       encodeURIComponent(first),
   )
     .then(JSON.parse)
-    .catch(() => null);
+    .catch(() => {
+      throw Error("Справочник городов недоступен. Повторите поиск позже.");
+    });
+  if (!Array.isArray(data?.[1]))
+    throw Error(
+      "Справочник городов вернул неполные данные. Повторите поиск позже.",
+    );
   return settlement(data, [first, ...parts.slice(1)].join(","));
 }
 function point(value) {

@@ -1,5 +1,18 @@
 const { decodeHtml } = require("./profiles.cjs");
+const { interval } = require("./connections.cjs");
 const codes = {
+  20897: "ctu",
+  11508: "ist",
+  10594: "urc",
+  22177: "ala",
+  163: "nqz",
+  10591: "sia",
+  10562: "del",
+  10552: "han",
+  21431: "can",
+  20895: "csx",
+  10590: "bjs",
+  10599: "sha",
   10262: "evn",
   56: "cek",
   213: "mow",
@@ -116,25 +129,148 @@ function airAverage(html, from, to) {
   );
   return valid(value) ? value : undefined;
 }
+// A city with multiple airports can have a different code from each airport.
+// Only use an airport-specific source when BOTH station ids are known.
+const airports = {
+  9878677: "tfu",
+  9632067: "ctu",
+  9632063: "csx",
+  9600416: "pek",
+  9872384: "pkx",
+  9600213: "svo",
+  9623123: "krr",
+  9628644: "can",
+  9600374: "ovb",
+  9600421: "ist",
+  9600392: "ala",
+  9623665: "urc",
+  9623556: "nqz",
+  9631698: "xiy",
+  9623598: "del",
+  9625047: "han",
+};
+function airportAverage(html, from, to) {
+  const text = decodeHtml(html);
+  const pair = [...text.slice(0, 350).matchAll(/\(([A-Z]{3})\)/g)];
+  if (pair[0]?.[1] !== from.toUpperCase() || pair[1]?.[1] !== to.toUpperCase())
+    return;
+  const price = text.match(
+    /следующих 30 дней[^.?!₽]{0,80}средняя цена билета в одну сторону из [^.?!₽]{1,170} составляет ([\d ]{1,10})\s*₽/i,
+  );
+  const amount = Number(price?.[1].replace(/\s/g, ""));
+  if (valid(amount)) return amount;
+}
+async function estimateFlights(
+  rows,
+  signal,
+  progress = () => {},
+  read = async (url, sig) => {
+    const response = await fetch(url, { signal: sig, redirect: "error" });
+    if (!response.ok) return "";
+    return response.text();
+  },
+) {
+  const flights = rows
+    .flatMap((o) => o.parts || [o])
+    .filter((p) => p.category === "Самолёт" && !valid(p.amount));
+  if (!flights.length) return;
+  progress("Проверяю стоимость отдельных перелётов");
+  const until = AbortSignal.any([signal, AbortSignal.timeout(14000)]);
+  const today = when();
+  // Cache only parsed numbers. A long itinerary can share flights with dozens of others.
+  const sources = new Map();
+  function quote(url, parse) {
+    if (!sources.has(url))
+      sources.set(
+        url,
+        (async () => {
+          try {
+            const html = await read(
+              url,
+              AbortSignal.any([until, AbortSignal.timeout(6500)]),
+            );
+            return html && parse(html);
+          } catch {
+            return undefined;
+          }
+        })(),
+      );
+    return sources.get(url);
+  }
+  const groups = new Map();
+  for (const p of flights) {
+    const key = [p.from, p.to, p.startStation, p.endStation].join("/");
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(p);
+  }
+  const queue = groups.values();
+  async function worker() {
+    for (const group of queue) {
+      if (until.aborted) return;
+      const p = group[0];
+      const a = codes[p.from],
+        b = codes[p.to],
+        f = airports[p.startStation],
+        t = airports[p.endStation];
+      let amount, priceUrl, priceSource, description;
+      if (a && b && p.fromCity && p.toCity) {
+        priceUrl = "https://www.aviasales.ru/routes/" + a + "/" + b;
+        amount = await quote(priceUrl, (h) =>
+          airAverage(h, p.fromCity, p.toCity),
+        );
+        priceSource = "Авиасейлс";
+        description = "средняя цена по направлению";
+      }
+      if (!valid(amount) && f && t && !until.aborted) {
+        priceUrl = "https://ru.trip.com/flights/airport-" + f + "-" + t + "/";
+        amount = await quote(priceUrl, (h) => airportAverage(h, f, t));
+        priceSource = "Trip.com";
+        description =
+          "средняя цена в одну сторону на ближайшие 30 дней, включая варианты с одной пересадкой";
+      }
+      if (valid(amount))
+        for (const flight of group)
+          Object.assign(flight, {
+            amount,
+            estimate: true,
+            priceDate: today,
+            priceUrl,
+            priceSource,
+            quote:
+              priceSource + " · " + description + " · багаж не подтверждён",
+          });
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(groups.size, 4) }, worker));
+  signal.throwIfAborted();
+  for (const row of rows) {
+    if (!row.parts?.some((p) => p.category === "Самолёт" && p.estimate))
+      continue;
+    row.estimate = true;
+    row.priceDate = today;
+    row.amount = row.parts.every((p) => valid(p.amount))
+      ? row.parts.reduce((n, p) => n + p.amount, 0)
+      : undefined;
+    row.quote =
+      "Сумма по участкам с ориентировочными ценами" +
+      (row.parts.some((p) => p.category === "Поезд")
+        ? " · без переезда до аэропорта"
+        : "");
+  }
+}
+
 async function priceRows(rows, mode, from, to, date, get, bag) {
   if (!rows.length) return rows;
   const [a, x, na] = from,
     [b, y, nb] = to;
   const today = when();
+  // Reprice flights once, after building complete itineraries and earlier departures.
   if (mode === "plane") {
-    if (!codes[a] || !codes[b] || bag) return rows;
-    const source =
-      "https://www.aviasales.ru/routes/" + codes[a] + "/" + codes[b];
-    const amount = airAverage(await get(source).catch(() => ""), na, nb);
-    if (amount)
-      for (const r of rows)
-        Object.assign(r, {
-          amount,
-          estimate: true,
-          priceDate: today,
-          priceUrl: source,
-          quote: "Авиасейлс · средняя цена по направлению, без гарантии багажа",
-        });
+    for (const row of rows)
+      if (!row.parts) {
+        row.fromCity ||= na;
+        row.toCity ||= nb;
+      }
     return rows;
   }
   if (!x || !y) return rows;
@@ -179,7 +315,7 @@ async function priceRows(rows, mode, from, to, date, get, bag) {
 }
 const duration = (m) =>
   Math.floor(m / 60) + " ч" + (m % 60 ? " " + (m % 60) + " мин" : "");
-function combine(first, second, via) {
+function combine(first, second, via, city) {
   const results = [];
   for (const a of first)
     for (const b of second) {
@@ -193,25 +329,33 @@ function combine(first, second, via) {
         b.from !== via
       )
         continue;
+      const parts = [...(a.parts || [a]), ...(b.parts || [b])];
+      const stops = [parts[0].from, ...parts.map((p) => p.to)].filter(Boolean);
+      if (new Set(stops).size !== stops.length) continue;
+      const waits = [
+        ...(a.waits || []),
+        { city: city || String(via), wait: duration(wait), change: true },
+        ...(b.waits || []),
+      ];
       results.push({
         leg: a.leg,
         category: "Пересадка",
         date: a.date,
-        via,
-        parts: [a, b],
+        via: city ? waits.map((w) => w.city).join(" → ") : via,
+        waits,
+        parts,
         duration: duration(mins),
         wait: duration(wait),
         departure: a.departure,
         arrival: b.arrival,
-        times: a.times.slice(0, 5) + " → " + b.times.split(" → ")[1],
-        title: a.number + " + " + b.number,
+        times: interval(a.departure, b.arrival),
+        title: parts.map((p) => p.number).join(" + "),
         detail: via + " · " + duration(wait) + " на переезд",
         amount: a.amount && b.amount ? a.amount + b.amount : undefined,
         estimate: !!(a.estimate || b.estimate),
         priceDate: a.priceDate,
         minimum: true,
-        quote:
-          "Два отдельных билета. Переезд между вокзалом и аэропортом оплачивается отдельно.",
+        quote: "Переезд между вокзалом и аэропортом оплачивается отдельно.",
       });
     }
   const used = new Set();
@@ -223,11 +367,18 @@ function combine(first, second, via) {
         (Date.parse(b.arrival) - Date.parse(b.departure)),
     )
     .filter((o) => {
-      const stamp = o.departure;
+      const stamp = o.departure + "|" + o.via + "|" + o.title;
       if (used.has(stamp)) return false;
       used.add(stamp);
       return true;
     })
     .slice(0, 36);
 }
-module.exports = { trainData, airAverage, priceRows, combine };
+module.exports = {
+  trainData,
+  airAverage,
+  airportAverage,
+  estimateFlights,
+  priceRows,
+  combine,
+};

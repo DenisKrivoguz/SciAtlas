@@ -14,6 +14,7 @@ for (const f of ["sfedu.png", "telegram.svg", "mark.png"])
   copyFileSync("public/" + f, out + "/" + f);
 for (const f of readdirSync("android/notices"))
   copyFileSync("android/notices/" + f, out + "/" + f + ".txt");
+copyFileSync("desktop/readStay.cjs", out + "/readStay.txt");
 const html = readFileSync("dist/index.html", "utf8");
 const js = html.match(/src="\.\/(assets\/[^"]+\.js)"/)[1],
   css = html.match(/href="\.\/(assets\/[^"]+\.css)"/)[1];
@@ -44,7 +45,14 @@ const build = await rolldown({
     {
       name: "android-services",
       resolveId(id) {
-        if (["./provider.cjs", "./runtime.cjs", "./photo.cjs"].includes(id))
+        if (
+          [
+            "./provider.cjs",
+            "./runtime.cjs",
+            "./photo.cjs",
+            "./stayBrowser.cjs",
+          ].includes(id)
+        )
           return resolve("android/native.js");
         if (["node:child_process", "node:fs"].includes(id))
           return "\0optional-pdftotext";

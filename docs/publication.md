@@ -1,4 +1,4 @@
-# Сборка SciAtlas
+# Сборка SciQuest
 
 [К началу](../README.md) · [Устройство приложения](architecture.md) · [Данные](data.md)
 
@@ -9,7 +9,7 @@
 [Сборка, локальная подпись и проверка интерфейса](mac-test.md#сборка). После проверки:
 
 ```sh
-ditto -c -k --sequesterRsrc --keepParent release/mac-arm64/SciAtlas.app release/SciAtlas-0.8.5-mac-arm64.zip
+ditto -c -k --sequesterRsrc --keepParent release/mac-arm64/SciQuest.app release/SciAtlas-0.8.9-mac-arm64.zip
 ```
 
 ## Windows x64
@@ -18,7 +18,7 @@ ditto -c -k --sequesterRsrc --keepParent release/mac-arm64/SciAtlas.app release/
 
 ## Android
 
-Установите Android Studio с JDK, Android SDK Platform 35 и Build Tools 36.0.0. При нестандартном расположении задайте `JAVA_HOME` и `ANDROID_HOME`. Выполните `npm run package:android`. Проверить установку можно через `adb install -r release/SciAtlas-0.8.5-android.apk` на отдельном тестовом устройстве.
+Установите Android Studio с JDK, Android SDK Platform 35 и Build Tools 36.0.0. При нестандартном расположении задайте `JAVA_HOME` и `ANDROID_HOME`. Выполните `npm run package:android`. Проверить установку можно через `adb install -r release/SciAtlas-0.8.9-android.apk` на отдельном тестовом устройстве.
 
 Целевая архитектура Android — ARM64. Скрипт загружает `dev.ffmpegkit-maintained:llama-android:0.1.1` с Maven Central, проверяет SHA-256 и включает нативные библиотеки с уведомлениями из `android/notices`. Модель загружается отдельно при первом выборе кнопки «Скачать Qwen».
 
@@ -29,3 +29,5 @@ ditto -c -k --sequesterRsrc --keepParent release/mac-arm64/SciAtlas.app release/
 Публикуйте только код приложения, инструкции и проверенные файлы. Убедитесь, что в архиве нет локальных баз, сеансов входа, моделей и ключей. Проверьте запуск без профиля и обновление с сохранением данных. Тестовые примеры и скриншоты из документации в приложение не входят.
 
 Для проверки обновлений нужен обычный выпуск GitHub с тегом `vX.Y.Z`. Имена файлов задаёт `desktop/releases.cjs`. При скачивании настольная версия сверяет размер и SHA-256 с данными GitHub. Android открывает ссылку на APK, при установке обновления система проверяет подпись.
+
+Имя приложения — SciQuest. Для совместимости с предыдущими версиями сохранены идентификаторы приложений, каталог данных, репозиторий и префикс скачиваемых файлов SciAtlas.

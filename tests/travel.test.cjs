@@ -123,7 +123,10 @@ test("Direct-only search omits transfer calls and empty sources never fabricate 
   );
   assert.equal(requests.length, 8);
   await find({ ...f, direct: false }, AbortSignal.timeout(2000));
-  assert.equal(requests.filter((u) => u.includes("c35")).length, 4);
+  // An empty first leg must not trigger timetable and price lookups for the next one.
+  assert.equal(requests.filter((u) => u.includes("c35")).length, 2);
+  assert.ok(requests.some((u) => u.includes("fromId=c39&toId=c35")));
+  assert.ok(requests.some((u) => u.includes("fromId=c213&toId=c35")));
 });
 test("A numeric substring in a different fare is not a valid quote", () => {
   const o = {

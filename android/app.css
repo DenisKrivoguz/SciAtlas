@@ -554,17 +554,8 @@ button[data-slot],
   line-height: 1.35;
   gap: 11px;
 }
-.frame nav .aboutSci a {
-  font-size: 14px;
-  min-height: 36px;
-  gap: 11px;
-}
-.frame nav .aboutSci img:not(.university) {
-  width: 17px;
-  height: 17px;
-}
-.frame:not(.mini) nav .brandWidth {
-  margin-inline-start: 28px;
+.releaseBlock .aboutSci a {
+  min-height: 38px;
 }
 .frame nav .navLabel {
   min-height: 34px;

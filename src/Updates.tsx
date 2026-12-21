@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { api, db, patch, fail } from "./model";
 import { Download, RefreshCw } from "lucide-react";
+import { About } from "./About";
 export function useUpdates(setting: string) {
   const [version, setVersion] = useState(""),
     [next, setNext] = useState<any>(null),
@@ -75,20 +76,23 @@ export function useUpdates(setting: string) {
 }
 export function Updates({ state: s }) {
   return (
-    <section className="stack releaseBlock">
-      <div className="row flex-wrap">
-        <h3>SciAtlas {s.version}</h3>
+    <section className="releaseBlock" aria-label="О приложении">
+      <div className="releaseIdentity">
+        <img src="./mark.png" alt="" width={40} height={40} />
+        <div>
+          <h3>О приложении</h3>
+          <small>SciQuest {s.version}</small>
+        </div>
+      </div>
+      <About open={(url) => api.open(url)} />
+      <div className="row flex-wrap releaseActions">
         {s.next && !s.next.missing && (
           <button className="primary" disabled={!!s.busy} onClick={s.download}>
             <Download />
             Скачать {s.next.version} · {Math.ceil(s.next.size / 1000000)} МБ
           </button>
         )}
-        <button
-          className="ml-auto"
-          onClick={() => s.check()}
-          disabled={!!s.busy}
-        >
+        <button onClick={() => s.check()} disabled={!!s.busy}>
           <RefreshCw className={s.busy ? "animate-spin" : ""} />
           {s.busy || "Проверить обновления"}
         </button>

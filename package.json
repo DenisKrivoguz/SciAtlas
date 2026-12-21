@@ -1,8 +1,8 @@
 {
   "name": "sciatlas",
-  "productName": "SciAtlas",
-  "version": "0.8.5",
-  "author": "SciAtlas",
+  "productName": "SciQuest",
+  "version": "0.8.9",
+  "author": "SciQuest",
   "description": "Конференции, гранты и научные поездки",
   "private": true,
   "type": "module",
@@ -44,7 +44,7 @@
   "build": {
     "electronDist": "node_modules/electron/dist",
     "appId": "app.sciatlas.desktop",
-    "productName": "SciAtlas",
+    "productName": "SciQuest",
     "files": [
       "dist/**/*",
       "desktop/*.cjs",

@@ -13,9 +13,14 @@ const { spawn } = require("node:child_process");
 const path = require("node:path"),
   fs = require("node:fs");
 const engine = require("./engine.cjs");
-app.setName("SciAtlas");
-if (!app.isPackaged && process.env.SCI_TEST_DIR)
-  app.setPath("userData", process.env.SCI_TEST_DIR);
+app.setName("SciQuest");
+// Keep existing profiles, installed models and the single-instance lock after the rename.
+const workspace =
+  app.commandLine.getSwitchValue("user-data-dir") ||
+  (!app.isPackaged && process.env.SCI_TEST_DIR) ||
+  path.join(app.getPath("appData"), "SciAtlas");
+app.setPath("userData", workspace);
+app.setPath("sessionData", workspace);
 if (!app.requestSingleInstanceLock()) {
   app.quit();
   return;
@@ -33,7 +38,7 @@ function show() {
     minWidth: 920,
     minHeight: 625,
     show: false,
-    title: "SciAtlas",
+    title: "SciQuest",
     ...(process.platform === "darwin"
       ? {
           titleBarStyle: "hiddenInset",
@@ -119,7 +124,10 @@ app.whenReady().then(() => {
   let checking = false;
   handle("exchange", () => require("./exchange.cjs").exchange());
   handle("refreshTrip", (input) =>
-    require("./travel.cjs").find(input, AbortSignal.timeout(26000)),
+    require("./travel.cjs").find(
+      input,
+      AbortSignal.timeout(input.arriveBefore ? 94000 : 42000),
+    ),
   );
   handle("refreshEvents", async (input) => {
     if (checking) return [];
@@ -188,7 +196,7 @@ app.whenReady().then(() => {
   handle("export", async ({ text, ext }) => {
     if (!["ics", "txt", "csv", "json"].includes(ext)) return false;
     const file = await dialog.showSaveDialog(win, {
-      defaultPath: "SciAtlas." + ext,
+      defaultPath: "SciQuest." + ext,
       filters: [{ name: ext, extensions: [ext] }],
     });
     if (file.canceled) return false;
@@ -220,7 +228,7 @@ app.whenReady().then(() => {
       const result = await engine.run(task, ctl.signal, report);
       if (!win.isVisible())
         new Notification({
-          title: "SciAtlas",
+          title: "SciQuest",
           body: "Задача завершена",
         }).show();
       return result;
@@ -244,12 +252,12 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
       {
-        label: "SciAtlas",
+        label: "SciQuest",
         submenu: [
-          { role: "about", label: "О программе SciAtlas" },
+          { role: "about", label: "О программе SciQuest" },
           { type: "separator" },
-          { role: "hide", label: "Скрыть SciAtlas" },
-          { role: "quit", label: "Завершить SciAtlas" },
+          { role: "hide", label: "Скрыть SciQuest" },
+          { role: "quit", label: "Завершить SciQuest" },
         ],
       },
       { role: "editMenu", label: "Правка" },

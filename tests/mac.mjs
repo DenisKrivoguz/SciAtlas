@@ -34,7 +34,7 @@ const snap = async (name) => {
 };
 const field = (name, v) => p.getByLabel(name, { exact: true }).first().fill(v);
 try {
-  await p.getByText("Добро пожаловать в SciAtlas").waitFor();
+  await p.getByText("Добро пожаловать в SciQuest").waitFor();
   await snap("welcome");
   assert.equal(await p.evaluate(() => window.atlas.load()), null);
   await btn("Начать");
@@ -56,7 +56,7 @@ try {
   await p.getByPlaceholder("Регион", { exact: true }).fill("Регион 2");
   await btn("Добавить организацию");
   await btn("Далее");
-  await btn("Открыть SciAtlas");
+  await btn("Открыть SciQuest");
   await p.getByText("Здравствуйте, Пётр").waitFor();
   await snap("overview");
   await btn("Финансирование");
@@ -358,13 +358,13 @@ try {
   await app.evaluate(({ ipcMain }) => {
     ipcMain.removeHandler("checkUpdate");
     ipcMain.handle("checkUpdate", () => ({
-      version: "0.8.6",
+      version: "0.8.7",
       size: 128000000,
     }));
   });
   await btn("Настройки");
   await btn("Проверить обновления");
-  await p.getByRole("button", { name: /Скачать 0.8.6/ }).waitFor();
+  await p.getByRole("button", { name: /Скачать 0.8.7/ }).waitFor();
   await p.getByText("Проверять обновления при запуске").click();
   await snap("updates8");
   const about = p.getByRole("region", { name: "О приложении" });
@@ -385,34 +385,20 @@ try {
   assert.equal(await about.locator("span").innerText(), "@d_krivoguz");
   const brand = await about.locator(".university").boundingBox();
   const channel = await about.locator("a").last().boundingBox();
-  const profileText = await p
-    .locator('nav .bottom button[title="Личный кабинет"] span')
-    .first()
-    .evaluate((s) => {
-      const r = document.createRange();
-      r.selectNodeContents(s);
-      return r.getBoundingClientRect().width;
-    });
-  assert.ok(brand.width > 70 && Math.abs(brand.width - profileText) < 2);
-  const profileIcon = await p
-    .locator('nav .bottom button[title="Личный кабинет"] svg')
-    .first()
-    .boundingBox();
-  const telegramIcon = await about
-    .locator("a")
-    .last()
-    .locator("img")
-    .boundingBox();
-  const textLeft = await p
-    .locator('nav .bottom button[title="Личный кабинет"] span')
-    .first()
-    .boundingBox();
-  assert.ok(Math.abs(brand.x - textLeft.x) < 1);
+  assert.equal(await p.locator("nav .aboutSci").count(), 0);
+  assert.equal(await about.locator(".releaseIdentity").count(), 1);
+  const tgIcon = await about.locator("a").last().locator("img").boundingBox();
+  const tgText = await about.locator("span").boundingBox();
+  assert.ok(brand.width >= 85 && brand.width <= 145);
+  assert.ok(Math.abs(brand.x - tgIcon.x) < 1);
+  assert.ok(Math.abs(brand.x + brand.width - tgText.x - tgText.width) < 1);
   assert.ok(
-    Math.abs(brand.x - (await about.locator("span").boundingBox()).x) < 1,
+    channel.y >= brand.y + brand.height &&
+      channel.y - brand.y - brand.height < 8,
   );
-  assert.ok(Math.abs(telegramIcon.x - profileIcon.x) < 1);
-  assert.ok(channel.y - (brand.y + brand.height) <= 6);
+  assert.ok(
+    brand.x > (await about.locator(".releaseIdentity").boundingBox()).x,
+  );
   await snap("aboutDark9");
   await p.getByLabel("Тема", { exact: true }).selectOption("light");
   await snap("about9");
@@ -656,6 +642,46 @@ try {
   );
   assert.equal(data.entries.find((x) => x.trip).calendar, true);
   assert.equal(data.profile.name, "Тест Пётр Иванович");
+  assert.deepEqual(errors, []);
+  // Check that opening and closing a transfer does not select or reset a ticket.
+  await p.evaluate(async () => {
+    const db = await window.atlas.load();
+    const t = db.entries.find((x) => x.trip).trip;
+    const train = t.plan.options.find((o) => o.leg === "out");
+    t.plan.options.push({
+      ...train,
+      id: "transfer",
+      title: "С пересадками",
+      category: "Пересадка",
+      via: "Москва",
+      parts: Array.from({ length: 4 }, (_, i) => ({
+        ...train,
+        number: String(i),
+        amount: 1000,
+        category: "Самолёт",
+        fares: undefined,
+      })),
+    });
+    t.plan.selected.out = "transfer";
+    await window.atlas.save(db);
+  });
+  await p.reload();
+  await btn("Мои поездки");
+  const expand = p.getByRole("button", { name: "4 участка", exact: true });
+  await expand.click();
+  const panel = p.locator(".transferPanel:visible");
+  assert.equal(await panel.locator(".transferLeg").count(), 4);
+  await panel.getByRole("button", { name: "Свернуть" }).click();
+  assert.ok(await expand.isVisible());
+  await expand.click();
+  await p.locator(".transferDetails[aria-expanded=true]").click();
+  assert.ok(await expand.isVisible());
+  await expand.click();
+  await p.keyboard.press("Escape");
+  assert.equal(await panel.count(), 0);
+  assert.ok(
+    await p.locator(".offerLine:has(.transferDetails) input").isChecked(),
+  );
   assert.deepEqual(errors, []);
   await app.evaluate(({ ipcMain }) => {
     for (const key of ["load", "profile", "run"]) ipcMain.removeHandler(key);

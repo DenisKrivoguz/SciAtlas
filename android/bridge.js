@@ -40,7 +40,7 @@ window.atlas = {
   },
   load: async () => {
     const raw = Sci.read();
-    if (raw === "!") throw Error("Не удалось прочитать данные SciAtlas");
+    if (raw === "!") throw Error("Не удалось прочитать данные SciQuest");
     if (raw) return JSON.parse(raw);
     const old = migrate(localStorage);
     if (old && !Sci.write(JSON.stringify(old)))
@@ -90,7 +90,8 @@ window.atlas = {
     );
   },
   exchange,
-  refreshTrip: (input) => find(input, AbortSignal.timeout(26000)),
+  refreshTrip: (input) =>
+    find(input, AbortSignal.timeout(input.arriveBefore ? 94000 : 42000)),
   refreshEvents: async (input) => {
     const criteria =
       input.group === "funds"

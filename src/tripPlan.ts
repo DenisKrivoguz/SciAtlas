@@ -60,6 +60,7 @@ export function params(t) {
     hotel: t.hotel !== false,
     direct: !!t.direct,
     bag: !!t.bag,
+    ...(t.fixedDeparture ? { fixedDeparture: true } : {}),
     ...(t.location && t.hotel !== false ? { location: t.location } : {}),
   };
   if (!f.plane || !f.train || f.direct) return f;
@@ -95,6 +96,7 @@ export function nextCheck(t) {
 function identity(o) {
   return JSON.stringify([
     o.leg,
+    o.date,
     o.title,
     o.times,
     o.parts?.map((p) => p.times),
@@ -127,7 +129,11 @@ export function updatePlan(old, key, rows, assistant = false) {
   }
   for (const o of rows) {
     const id = identity(o);
-    options.set(id, { ...o, id });
+    options.set(id, {
+      ...o,
+      id,
+      ...(o.leg === "hotel" ? { checkedAt: new Date().toISOString() } : {}),
+    });
   }
   const now = new Date().toISOString();
   return {

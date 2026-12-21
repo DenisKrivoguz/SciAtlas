@@ -185,7 +185,7 @@ final class ChatAccount {
     }
   }
   private static void reply(Socket socket,boolean ok)throws IOException {
-    String body=ok?"SciAtlas: вернитесь в приложение для завершения входа.":"SciAtlas: вход не завершён.";
+    String body=ok?"SciQuest: вернитесь в приложение для завершения входа.":"SciQuest: вход не завершён.";
     socket.getOutputStream().write(utf("HTTP/1.1 "+(ok?"200 OK":"400 Bad Request")+"\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n\r\n"+body));
   }
   void login(Consumer<String> open)throws Exception {
@@ -199,7 +199,7 @@ final class ChatAccount {
       try(ServerSocket server=new ServerSocket(0,4,InetAddress.getByName("127.0.0.1"))){
         listener=server;
         callback="http://127.0.0.1:"+server.getLocalPort()+"/auth/callback";
-        open.accept(ISS+"/api/accounts/authorize?"+form("client_id",initial,"ext_agent_host_id",host,"response_type","code","redirect_uri",callback,"scope","openid profile email offline_access resource.invoke "+DIRECT,"resource",API,"state",state,"nonce",nonce,"code_challenge_method","S256","code_challenge",challenge)+(previous==null?"&agent_name_hint=SciAtlas":""));
+        open.accept(ISS+"/api/accounts/authorize?"+form("client_id",initial,"ext_agent_host_id",host,"response_type","code","redirect_uri",callback,"scope","openid profile email offline_access resource.invoke "+DIRECT,"resource",API,"state",state,"nonce",nonce,"code_challenge_method","S256","code_challenge",challenge)+(previous==null?"&agent_name_hint=SciQuest":""));
         long end=System.currentTimeMillis()+600000;
         while(code==null){
           server.setSoTimeout((int)Math.max(1,end-System.currentTimeMillis()));
@@ -229,7 +229,7 @@ final class ChatAccount {
       try{
         JSONObject a=account();
         if(a!=null)http(ISS+"/api/accounts/oauth/revoke",form("token",a.getString("refresh_token"),"token_type_hint","refresh_token","client_id",a.getString("client_id")),null,false);
-      }catch(Exception e){throw new IOException("Вход удалён на устройстве. Проверьте отключение SciAtlas в ChatGPT.");}
+      }catch(Exception e){throw new IOException("Вход удалён на устройстве. Проверьте отключение SciQuest в ChatGPT.");}
       finally{prefs.edit().remove("session").commit();}
     }
   }

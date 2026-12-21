@@ -94,3 +94,10 @@ export async function photo(url) {
     return "";
   }
 }
+
+export async function stayPage(url, signal) {
+  signal.throwIfAborted();
+  const raw = await invoke("stayPage", { url });
+  signal.throwIfAborted();
+  return JSON.parse(raw);
+}

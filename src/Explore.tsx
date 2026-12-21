@@ -1,3 +1,7 @@
+import { Carriers } from "./Carriers";
+import { submissionDate, fitsSubmission } from "./submission";
+import { DropdownMenu } from "radix-ui";
+import { Ellipsis, Clock3 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Badge } from "@/components/ui/badge";
@@ -211,6 +215,8 @@ export function Explore({ group }: { group: Kind }) {
     });
   const pickedRegions = criteria.region.split(/,\s*/).filter(Boolean);
   const [base, setBase] = useState("");
+  const [submission, setSubmission] = useState("active");
+  const today = day();
   const [selectedAgency, chooseAgency] = useState("");
   const [selected, pick] = useState("");
 
@@ -295,6 +301,12 @@ export function Explore({ group }: { group: Kind }) {
   });
   const agencies = Array.from(new Set(entries.map(agency)));
   const shown = entries
+    .filter(
+      (x) =>
+        group !== "events" ||
+        view === "removed" ||
+        fitsSubmission(x, submission, today),
+    )
     .filter(
       (x) =>
         !base ||
@@ -779,25 +791,39 @@ export function Explore({ group }: { group: Kind }) {
         )}
         <Badge variant="secondary">{shown.length}</Badge>
         {group === "events" && view !== "removed" && entries.length > 0 && (
-          <select
-            aria-label="Индексация"
-            className="agencySelect"
-            value={base}
-            onChange={(e) => setBase(e.target.value)}
-          >
-            <option value="">Все издания</option>
-            {[
-              "РИНЦ",
-              "ВАК",
-              "Scopus",
-              "Web of Science",
-              "IEEE",
-              "IEEE Xplore",
-              "EI",
-            ].map((n) => (
-              <option key={n}>{n}</option>
-            ))}
-          </select>
+          <div className="eventFilters">
+            <select
+              aria-label="Срок подачи"
+              className="agencySelect"
+              value={submission}
+              onChange={(e) => setSubmission(e.target.value)}
+            >
+              <option value="active">Без закрытых</option>
+              <option value="open">Срок не истёк</option>
+              <option value="closed">Срок прошёл</option>
+              <option value="unknown">Срок неизвестен</option>
+              <option value="all">Все сроки</option>
+            </select>
+            <select
+              aria-label="Индексация"
+              className="agencySelect"
+              value={base}
+              onChange={(e) => setBase(e.target.value)}
+            >
+              <option value="">Все издания</option>
+              {[
+                "РИНЦ",
+                "ВАК",
+                "Scopus",
+                "Web of Science",
+                "IEEE",
+                "IEEE Xplore",
+                "EI",
+              ].map((n) => (
+                <option key={n}>{n}</option>
+              ))}
+            </select>
+          </div>
         )}
         {group === "funds" && agencies.length > 1 && (
           <select
@@ -865,11 +891,13 @@ export function Explore({ group }: { group: Kind }) {
           empty={
             view === "removed"
               ? "Нет удалённых конференций"
-              : view === "star"
-                ? "В избранном пока пусто"
-                : stored.length
-                  ? "По этим условиям совпадений нет"
-                  : "Здесь появятся найденные объявления"
+              : entries.length
+                ? "По этим условиям совпадений нет"
+                : view === "star"
+                  ? "В избранном пока пусто"
+                  : stored.length
+                    ? "По этим условиям совпадений нет"
+                    : "Здесь появятся найденные объявления"
           }
         />
       )}
@@ -1009,102 +1037,103 @@ export function Rows({
   const [exposed, reveal] = useState("");
   return items.length ? (
     <div className="list">
-      {items.map((x: Entry) => (
-        <ResultAction
-          enabled={dismissible}
-          key={x.id}
-          x={x}
-          active={!!x.dismissed || x.id === exposed}
-          reveal={reveal}
-        >
-          <div
-            className={"row entry " + (x.id === picked ? "picked" : "")}
+      {items.map((x: Entry) => {
+        const due = x.group === "events" ? submissionDate(x) : x.deadline;
+        return (
+          <ResultAction
+            enabled={dismissible}
             key={x.id}
+            x={x}
+            active={!!x.dismissed || x.id === exposed}
+            reveal={reveal}
           >
-            <button
-              className="plain grow min-w-0"
-              onClick={() => (choose ? choose(x.id) : open(x.id))}
+            <div
+              className={"row entry " + (x.id === picked ? "picked" : "")}
+              key={x.id}
             >
-              <span
-                title={x.changed ? "Данные изменились" : x.read ? "" : "Новое"}
-                className={"dot " + (x.read ? "read" : "")}
-              />
-              <span className="grow min-w-0">
-                <b
+              <button
+                className="plain grow min-w-0"
+                onClick={() => (choose ? choose(x.id) : open(x.id))}
+              >
+                <span
                   title={
-                    x.group === "events"
-                      ? [...new Set(Object.values(eventNames(x)))]
-                          .filter(Boolean)
-                          .join("\n")
-                      : x.title
+                    x.changed ? "Данные изменились" : x.read ? "" : "Новое"
                   }
-                >
-                  {shortTitle(displayTitle(x))}
-                </b>
-                {x.group === "events" ? (
-                  <EventMeta x={x} />
-                ) : (
-                  <small>
-                    {[
-                      x.group === "funds"
-                        ? agency(x) === "Другие"
-                          ? x.host
-                          : agency(x)
-                        : x.kind,
-                      where(x),
-                      x.attendance,
-                      x.group === "funds" ? x.fees : x.hostShort || x.host,
-                    ]
-                      .map(concise)
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </small>
-                )}
-                {choose && x.deadline && (
-                  <small className={x.deadline < day() ? "closed" : ""}>
-                    {x.deadline < day()
-                      ? "Приём закрыт"
-                      : "До " + listDate(x.deadline)}
-                  </small>
-                )}
-              </span>
-              {!choose && (
-                <span className="date" title={x.indexing}>
-                  <strong>
-                    {x.application?.stage ||
-                      listDate(x.start) ||
-                      (x.group === "events" ? "" : x.kind)}
-                  </strong>
-                  {x.deadline && (
-                    <small className={x.deadline < day() ? "closed" : ""}>
-                      {x.deadline < day()
-                        ? "Приём закрыт"
-                        : "До " + listDate(x.deadline)}
+                  className={"dot " + (x.read ? "read" : "")}
+                />
+                <span className="grow min-w-0">
+                  <b
+                    title={
+                      x.group === "events"
+                        ? [...new Set(Object.values(eventNames(x)))]
+                            .filter(Boolean)
+                            .join("\n")
+                        : x.title
+                    }
+                  >
+                    {shortTitle(displayTitle(x))}
+                  </b>
+                  {x.group === "events" ? (
+                    <EventMeta x={x} />
+                  ) : (
+                    <small>
+                      {[
+                        x.group === "funds"
+                          ? agency(x) === "Другие"
+                            ? x.host
+                            : agency(x)
+                          : x.kind,
+                        where(x),
+                        x.attendance,
+                        x.group === "funds" ? x.fees : x.hostShort || x.host,
+                      ]
+                        .map(concise)
+                        .filter(Boolean)
+                        .join(" · ")}
                     </small>
                   )}
-                  {eventCodes(x) && (
-                    <small
-                      className="indexCodes"
-                      title={[x.indexing, x.xploreStatus, x.ieeeRole]
-                        .filter(Boolean)
-                        .join("\n")}
-                    >
-                      {eventCodes(x)}
+                  {choose && due && (
+                    <small className={due < day() ? "closed" : ""}>
+                      {due < day() ? "Приём закрыт" : "До " + listDate(due)}
                     </small>
                   )}
                 </span>
-              )}
-            </button>
-            <button
-              className={"plain " + (x.star ? "blue" : "")}
-              title={x.star ? "Убрать из избранного" : "Сохранить"}
-              onClick={() => change(x.id, { star: !x.star })}
-            >
-              <Bookmark fill={x.star ? "currentColor" : "none"} />
-            </button>
-          </div>
-        </ResultAction>
-      ))}
+                {!choose && (
+                  <span className="date" title={x.indexing}>
+                    <strong>
+                      {x.application?.stage ||
+                        listDate(x.start) ||
+                        (x.group === "events" ? "" : x.kind)}
+                    </strong>
+                    {due && (
+                      <small className={due < day() ? "closed" : ""}>
+                        {due < day() ? "Приём закрыт" : "До " + listDate(due)}
+                      </small>
+                    )}
+                    {eventCodes(x) && (
+                      <small
+                        className="indexCodes"
+                        title={[x.indexing, x.xploreStatus, x.ieeeRole]
+                          .filter(Boolean)
+                          .join("\n")}
+                      >
+                        {eventCodes(x)}
+                      </small>
+                    )}
+                  </span>
+                )}
+              </button>
+              <button
+                className={"plain " + (x.star ? "blue" : "")}
+                title={x.star ? "Убрать из избранного" : "Сохранить"}
+                onClick={() => change(x.id, { star: !x.star })}
+              >
+                <Bookmark fill={x.star ? "currentColor" : "none"} />
+              </button>
+            </div>
+          </ResultAction>
+        );
+      })}
     </div>
   ) : (
     <Empty icon={Search} title={empty} />
@@ -1706,7 +1735,12 @@ function Price({ o }) {
     .filter(Boolean)
     .join(" · ");
   return (
-    <span className={"fare" + (o.estimate ? " estimate" : "")} title={hint}>
+    <span
+      className={
+        "fare" + (!o.amount ? " unpriced" : o.estimate ? " estimate" : "")
+      }
+      title={hint}
+    >
       {o.stale
         ? "Перепроверить"
         : o.amount
@@ -1724,7 +1758,9 @@ function Ticket({ o }) {
   return (
     <Link url={o.booking || o.url}>
       {o.leg === "hotel"
-        ? "Номер"
+        ? o.estimate || o.stale
+          ? "Проверить"
+          : "Номер"
         : o.booking
           ? o.category === "Поезд"
             ? o.estimate
@@ -1735,6 +1771,126 @@ function Ticket({ o }) {
             ? "Тариф"
             : "Расписание"}
     </Link>
+  );
+}
+function TransferDetails({ o }) {
+  const [expanded, setExpanded] = useState(false);
+  const id = React.useId();
+  const toggle = React.useRef<HTMLButtonElement>(null);
+  function close() {
+    setExpanded(false);
+    const button = toggle.current;
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+  function handleKey(event: React.KeyboardEvent) {
+    if (expanded && event.key === "Escape") {
+      event.stopPropagation();
+      event.preventDefault();
+      close();
+    }
+  }
+  const n = o.parts.length;
+  const label =
+    n === 2 ? "Два участка" : n + (n < 5 ? " участка" : " участков");
+  const priced = o.parts.filter((p) => p.amount);
+  return (
+    <>
+      <button
+        ref={toggle}
+        type="button"
+        className="plain transferDetails"
+        aria-expanded={expanded}
+        aria-controls={id}
+        onClick={() => setExpanded(!expanded)}
+        onKeyDown={handleKey}
+      >
+        {expanded ? "Свернуть" : label}
+        <ChevronDown />
+      </button>
+      <div
+        id={id}
+        hidden={!expanded}
+        className="transferPanel"
+        onKeyDown={handleKey}
+      >
+        {expanded && (
+          <>
+            {o.parts.map((p, i) => (
+              <React.Fragment key={i}>
+                {i > 0 && (
+                  <div className="stopover">
+                    <Clock3 />
+                    {o.waits?.[i - 1]?.city || o.via} ·{" "}
+                    {o.waits?.[i - 1]?.wait || o.wait}
+                    {(o.waits?.[i - 1]?.change ?? true) &&
+                      (p.category === "Поезд" ||
+                      o.parts[i - 1].category === "Поезд"
+                        ? " · Вокзал и аэропорт"
+                        : " · Смена аэропорта")}
+                  </div>
+                )}
+                <div className="transferLeg">
+                  {vehicle(p)}
+                  <div className="legTime">
+                    <b>{p.times?.split(" · ")[0]}</b>
+                    <small>
+                      {p.arrival
+                        ? tripDates({
+                            depart: p.date,
+                            back: p.arrival.slice(0, 10),
+                          })
+                        : pretty(p.date)}
+                    </small>
+                  </div>
+                  <div className="legStations">
+                    {p.detail}
+                    <small>
+                      {[p.number, p.duration].filter(Boolean).join(" · ")}
+                    </small>
+                    {p.estimate && p.priceUrl && (
+                      <small className="legEstimate" title={p.quote}>
+                        <Link url={p.priceUrl}>
+                          {p.priceSource ||
+                            (p.category === "Поезд"
+                              ? "UFS.Travel"
+                              : "Авиасейлс")}
+                        </Link>{" "}
+                        · ориентир на {pretty(p.priceDate)}
+                      </small>
+                    )}
+                  </div>
+                  <Carriers row={p} />
+                  {p.amount ? <Price o={p} /> : <small>Нет цены</small>}
+                  <Ticket o={p} />
+                </div>
+              </React.Fragment>
+            ))}
+
+            <div className="transferEnd">
+              <div>
+                {!o.amount && priced.length > 0 && (
+                  <small>
+                    Цена за {priced.length} из {n} участков ·{" "}
+                    {priced.some((p) => p.estimate) ? "≈ " : "от "}
+                    {cost(priced.reduce((sum, p) => sum + p.amount, 0))}
+                  </small>
+                )}
+                {o.parts.some((p) => p.category === "Поезд") && (
+                  <small>
+                    Переезд между вокзалом и аэропортом оплачивается отдельно.
+                  </small>
+                )}
+              </div>
+              <button type="button" className="plain foldTrip" onClick={close}>
+                Свернуть
+                <ChevronDown />
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </>
   );
 }
 function coachLabel(o, c) {
@@ -1807,7 +1963,7 @@ function TripEditor({
   x: Entry;
   standalone?: boolean;
 }) {
-  const { busy, run, toast, routes, queuedTrip } = useUI(),
+  const { busy, run, toast, routes, queuedTrip, open } = useUI(),
     t = x.trip;
   const loading = routes.includes(x.id);
   const setT = (k, v) => change(x.id, { trip: { ...t, [k]: v } });
@@ -1823,7 +1979,20 @@ function TripEditor({
     (o) => !o.stale && o.currency && o.currency !== "RUB" && o.amount,
   );
   const fx = useRates(!!foreign);
+  const [source, pickSource] = useState("");
+  const [clock, setClock] = useState(() => Date.now());
+  React.useEffect(() => {
+    if (!fields.hotel || !plan) return;
+    const interval = setInterval(() => setClock(Date.now()), 60000);
+    return () => clearInterval(interval);
+  }, [fields.hotel, plan?.checked]);
   const options = (plan?.options || [])
+    .map((o) =>
+      o.leg === "hotel" &&
+      clock - Date.parse(o.checkedAt || plan.checked) > 3600000
+        ? { ...o, stale: true }
+        : o,
+    )
     .map((o) => withCoach(o, classes, plan.coaches?.[o.id]))
     .filter(Boolean)
     .map((o) => inRub(o, fx));
@@ -1854,6 +2023,29 @@ function TripEditor({
   const [active, pick] = useState("out"),
     [review, setReview] = useState(false);
   const leg = legs.includes(active) ? active : legs[0];
+  const [modes, chooseMode] = useState<Record<string, string>>({});
+  const [pickedDate, setPickedDate] = useState("");
+  const earlier = (o) =>
+    o.leg === "out" && o.date < t.depart && o.arrival?.slice(0, 10) < x.start;
+  const early = options.some((o) => earlier(o) && !o.stale);
+  const original = options.some((o) => o.leg === "out" && !earlier(o));
+  const showEarly = early && (!original || pickedDate !== "original");
+  const listed = options.filter(
+    (o) => o.leg !== "out" || !early || earlier(o) === showEarly,
+  );
+  const stays = listed.filter((o) => o.leg === "hotel");
+  const services = Array.from(
+    new Set<string>(stays.map((o) => o.provider).filter(Boolean)),
+  );
+  const staySource = services.includes(source) ? source : "";
+  const categories = ["Пересадка", "Самолёт", "Поезд", "Отель"].filter((c) =>
+    listed.some((o) => o.leg === leg && o.category === c),
+  );
+  const visibleMode = categories.includes(modes[leg])
+    ? modes[leg]
+    : listed.find((o) => o.leg === leg && selected(o))?.category ||
+      categories[0];
+  const expired = !!t.back && t.back < day();
   const chosen = legs
     .map((l) => options.find((o) => o.leg === l && selected(o)))
     .filter(Boolean);
@@ -1899,7 +2091,7 @@ function TripEditor({
   }, []);
   function search(assistant = false) {
     if (loading) return;
-    if (invalid) {
+    if (invalid || expired) {
       if (!filters.current?.matches(":popover-open"))
         filters.current?.showPopover();
       return;
@@ -1908,6 +2100,9 @@ function TripEditor({
       "trip",
       {
         ...fields,
+        ...(!assistant && !t.fixedDeparture && x.start
+          ? { arriveBefore: x.start }
+          : {}),
         assistant,
         ...(assistant && classes.length ? { classes } : {}),
       },
@@ -1916,8 +2111,21 @@ function TripEditor({
         if (!latest || JSON.stringify(params(latest)) !== key) return;
         const old = latest.plan?.key === key ? latest.plan : null;
         const rows = r.options || [];
-        if (!rows.length && old?.options.length && !assistant)
-          return toast("Новых вариантов нет. Сохранили предыдущий подбор");
+        if (!assistant) setPickedDate("");
+        if (!rows.length && old?.options.length && !assistant) {
+          change(x.id, {
+            trip: {
+              ...latest,
+              plan: {
+                ...old,
+                options: old.options.map((o) =>
+                  o.leg === "hotel" ? { ...o, stale: true } : o,
+                ),
+              },
+            },
+          });
+          return toast("Цены не обновились. Сохранили предыдущий подбор");
+        }
         const next = updatePlan(old, key, rows, assistant);
         change(x.id, { trip: { ...latest, plan: next } });
         if (assistant)
@@ -1981,7 +2189,11 @@ function TripEditor({
         ref={filters}
         onBeforeToggle={position}
       >
-        {invalid && <strong className="routeHint">{invalid}</strong>}
+        {(invalid || expired) && (
+          <strong className="routeHint">
+            {invalid || "Поездка завершена. Для нового поиска измените даты."}
+          </strong>
+        )}
         <div className="tripFields">
           {Object.entries({
             from: "Откуда",
@@ -2009,6 +2221,16 @@ function TripEditor({
         )}
         <FieldSet className="row flex-wrap tripChecks">
           <FieldLegend className="sr-only">Транспорт и проживание</FieldLegend>
+          {x.start && (fields.train || fields.plane) && (
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={!t.fixedDeparture}
+                onChange={(e) => setT("fixedDeparture", !e.target.checked)}
+              />
+              Приехать заранее
+            </label>
+          )}
           {Object.entries({
             plane: "Самолёт",
             train: "Поезд",
@@ -2038,9 +2260,7 @@ function TripEditor({
               <input
                 list={filterId + "-via"}
                 aria-label="Город пересадки"
-                placeholder={
-                  automaticHub ? "Краснодар, Сочи" : "Город пересадки"
-                }
+                placeholder={automaticHub ? "Автовыбор" : "Город пересадки"}
                 value={t.via || ""}
                 onChange={(e) => setT("via", e.target.value)}
               />
@@ -2121,7 +2341,7 @@ function TripEditor({
             <div className="checkPrices row flex-wrap">
               <label
                 className="check"
-                title="Проверка за 60, 30, 14, 7 и 2 дня до выезда, когда SciAtlas открыт. Без ИИ."
+                title="Проверка за 60, 30, 14, 7 и 2 дня до выезда, когда SciQuest открыт. Без ИИ."
               >
                 <input
                   type="checkbox"
@@ -2167,29 +2387,47 @@ function TripEditor({
           title="Фильтры поездки (⌘⇧F)"
         >
           <SlidersHorizontal />
-          {invalid ? "Указать маршрут" : "Фильтры"}
+          {expired ? "Изменить даты" : invalid ? "Указать маршрут" : "Фильтры"}
           {classes.length ? " · " + classes.length : ""}
         </button>
+        {standalone && (
+          <button
+            className="plain eventShortcut"
+            title={displayTitle(x)}
+            onClick={() => open(x.id)}
+          >
+            О мероприятии <ChevronRight />
+          </button>
+        )}
         <small className="grow">
           {[!standalone && tripDates(t), classes.join(", ")]
             .filter(Boolean)
             .join(" · ")}
         </small>
-        <button
-          className="primary"
-          disabled={loading}
-          onClick={() => search()}
-          aria-label={
-            plan && !loading && !invalid ? "Обновить цены и маршрут" : undefined
-          }
-          title="Проверить расписание и цены (⌘↩)"
-        >
-          {plan ? <RefreshCw /> : <Search />}
-          {loading
-            ? "Ищу билеты и отели…"
-            : invalid || (plan ? "Обновить цены" : "Подобрать маршрут и отели")}
-        </button>
-        {plan && db.settings.engine && (
+        {expired ? (
+          <span className="expiredTrip" role="status">
+            Поездка завершена · {pretty(t.back)}
+          </span>
+        ) : (
+          <button
+            className="primary"
+            disabled={loading}
+            onClick={() => search()}
+            aria-label={
+              plan && !loading && !invalid
+                ? "Обновить цены и маршрут"
+                : undefined
+            }
+            title="Проверить расписание и цены (⌘↩)"
+          >
+            {plan ? <RefreshCw /> : <Search />}
+            {loading
+              ? "Ищу билеты и отели…"
+              : invalid ||
+                (plan ? "Обновить цены" : "Подобрать маршрут и отели")}
+          </button>
+        )}
+        {!expired && plan && db.settings.engine && (
           <button
             disabled={loading || (!!busy && busy !== "Поиск объявлений")}
             onClick={() => search(true)}
@@ -2220,7 +2458,7 @@ function TripEditor({
           сверху.
         </small>
       )}
-      {plan && (
+      {plan && (!expired || !!plan.options?.length) && (
         <div className="tripOffers">
           <div className="row flex-wrap">
             <div className="segments">
@@ -2230,7 +2468,7 @@ function TripEditor({
                   key={l}
                   onClick={() => pick(l)}
                 >
-                  {legName[l]} · {options.filter((o) => o.leg === l).length}
+                  {legName[l]} · {listed.filter((o) => o.leg === l).length}
                 </button>
               ))}
             </div>
@@ -2347,16 +2585,21 @@ function TripEditor({
                                   {p.title} {p.times}
                                 </strong>
                                 <small>
-                                  {[p.coach, p.detail]
+                                  {[
+                                    item.parts && pretty(p.date),
+                                    p.coach,
+                                    p.detail,
+                                  ]
                                     .filter(Boolean)
                                     .join(" · ")}
                                 </small>
                                 {p.priceUrl && p.estimate && (
                                   <small>
                                     <Link url={p.priceUrl}>
-                                      {p.category === "Поезд"
-                                        ? "UFS.Travel"
-                                        : "Авиасейлс"}
+                                      {p.priceSource ||
+                                        (p.category === "Поезд"
+                                          ? "UFS.Travel"
+                                          : "Авиасейлс")}
                                     </Link>{" "}
                                     · ориентир на {pretty(p.priceDate)}
                                   </small>
@@ -2385,19 +2628,23 @@ function TripEditor({
                         })}
                         {item.parts && (
                           <small>
-                            {item.via} · {item.wait} на переезд. Трансфер в
-                            сумму не входит.
+                            {item.waits
+                              ?.map((w) => w.city + " · " + w.wait)
+                              .join(" / ") || item.via + " · " + item.wait}
+                            {item.parts.some((p) => p.category === "Поезд") &&
+                              " · Трансфер оплачивается отдельно"}
                           </small>
                         )}
                       </div>
                     );
                   })}
-                  {chosen.some(
-                    (o) =>
-                      o.leg === "out" && o.arrival?.slice(0, 10) > t.depart,
-                  ) &&
-                    fields.hotel && (
-                      <p>Прибытие после даты заезда. Проверьте ночи в отеле.</p>
+                  {fields.hotel &&
+                    outbound?.arrival &&
+                    outbound.arrival.slice(0, 10) !== t.depart && (
+                      <p>
+                        Прибытие {pretty(outbound.arrival.slice(0, 10))}, заезд{" "}
+                        {pretty(t.depart)}. Проверьте ночи в отеле.
+                      </p>
                     )}
                   <div className="row flex-wrap">
                     <small className="grow">
@@ -2437,9 +2684,16 @@ function TripEditor({
               )}
             </section>
           )}
-          {leg === "hotel" && <HotelProviders trip={t} />}
+          {leg === "hotel" &&
+            outbound?.arrival &&
+            outbound.arrival.slice(0, 10) !== t.depart && (
+              <small className="stayNotice">
+                Прибытие {pretty(outbound.arrival.slice(0, 10))}, заезд{" "}
+                {pretty(t.depart)}.
+              </small>
+            )}
           {fields.bag &&
-            options.some(
+            listed.some(
               (o) =>
                 o.leg === leg &&
                 !o.assistant &&
@@ -2449,129 +2703,285 @@ function TripEditor({
                 В расписании нет данных о багаже. Уточните тариф у перевозчика.
               </small>
             )}
-          {!options.some((o) => o.leg === leg) && (
+          {!listed.some((o) => o.leg === leg) && (
             <p className="muted">
               {classes.length && leg !== "hotel"
                 ? "Нет тарифов для выбранных вагонов. Измените фильтры или обновите цены."
-                : "На эти даты нет доступных данных."}
+                : leg === "hotel"
+                  ? "Не удалось получить варианты проживания. Попробуйте обновить цены."
+                  : fields.direct
+                    ? "Прямые рейсы и поезда не найдены. Проверьте варианты с пересадками."
+                    : "На выбранные даты не нашлось подходящих маршрутов. Попробуйте поменять дату выезда."}
             </p>
           )}
-          {["Пересадка", "Самолёт", "Поезд", "Отель"].map((category) => {
-            const rows = options.filter(
-              (o) => o.leg === leg && o.category === category,
-            );
-            if (!rows.length) return null;
-            const limit = category === "Пересадка" ? 4 : 6;
-            const full = unfold === leg + category;
-            return (
-              <section key={category}>
-                <h4>
-                  {category === "Пересадка" ? "С пересадкой" : category} ·{" "}
+          {leg === "out" && early && (
+            <div className="outDates" role="group" aria-label="Дата выезда">
+              <button
+                className="plain"
+                aria-pressed={showEarly}
+                onClick={() => setPickedDate("early")}
+              >
+                Прибытие до {pretty(x.start).replace(/\s*\d{4}\s*г\.$/, "")}
+              </button>
+              {original && (
+                <button
+                  className="plain"
+                  aria-pressed={!showEarly}
+                  onClick={() => setPickedDate("original")}
+                >
+                  Выезд {pretty(t.depart).replace(/\s*\d{4}\s*г\.$/, "")}
+                </button>
+              )}
+            </div>
+          )}
+          {!!categories.length && (
+            <div
+              className="routeModes"
+              role="group"
+              aria-label="Варианты маршрута"
+            >
+              {leg === "hotel" && services.length > 1
+                ? ["", ...services].map((service) => (
+                    <button
+                      key={service}
+                      className="plain"
+                      aria-pressed={staySource === service}
+                      onClick={() => pickSource(service)}
+                    >
+                      {service || "Все"}{" "}
+                      <span>
+                        {
+                          stays.filter(
+                            (o) => !service || o.provider === service,
+                          ).length
+                        }
+                      </span>
+                    </button>
+                  ))
+                : categories.map((c) => {
+                    const Icon =
+                      c === "Пересадка"
+                        ? ArrowRightLeft
+                        : c === "Самолёт"
+                          ? Plane
+                          : c === "Поезд"
+                            ? TrainFront
+                            : Hotel;
+                    return (
+                      <button
+                        key={c}
+                        aria-pressed={visibleMode === c}
+                        data-mode={c}
+                        className="plain"
+                        onClick={() => chooseMode({ ...modes, [leg]: c })}
+                      >
+                        <Icon />
+                        {c === "Пересадка"
+                          ? "С пересадками"
+                          : c === "Самолёт"
+                            ? "Самолёты"
+                            : c === "Поезд"
+                              ? "Поезда"
+                              : "Отели"}
+                        <span>
+                          {
+                            listed.filter(
+                              (o) => o.leg === leg && o.category === c,
+                            ).length
+                          }
+                        </span>
+                      </button>
+                    );
+                  })}
+              {!(leg === "out" && early) && (
+                <small>
                   {leg === "hotel"
                     ? tripDates(t)
                     : pretty(leg === "out" ? t.depart : t.back)}
-                </h4>
-                {rows
-                  .filter((o, i) => full || i < limit || selected(o))
-                  .map((o) => (
-                    <div key={o.id} className="offerLine">
-                      <label>
-                        <input
-                          type="radio"
-                          name={filterId + leg}
-                          checked={selected(o)}
-                          onChange={() => select(o)}
-                        />
-                        {o.image && <HotelPhoto src={o.image} />}
-                        {o.parts ? (
-                          <span className="grow min-w-0">
-                            <strong className="transferTimes">
-                              {o.times || o.title}
-                            </strong>
-                            <small className="transferVia">
-                              {vehicle(o.parts[0])}
-                              {vehicle(o.parts[1])} Через {o.via} · {o.wait} на
-                              пересадку
-                            </small>
-                          </span>
-                        ) : (
-                          <>
-                            {vehicle(o)}
-                            <span className="grow min-w-0">
-                              <strong>{o.times || o.title}</strong>
-                              <small>
-                                {[
-                                  o.times && o.title,
-                                  o.detail,
-                                  o.assistant && "ИИ",
-                                ]
-                                  .filter(Boolean)
-                                  .join(" · ")}
-                              </small>
-                            </span>
-                          </>
-                        )}
-                        <span className="offerCost">
-                          <Price o={o} />
-                          <small>{o.duration}</small>
-                        </span>
-                      </label>
-                      {o.coach && (
-                        <select
-                          className="coachSelect"
-                          aria-label={"Вагон · " + o.title}
-                          value={o.coach}
-                          onChange={(e) => select(o, e.target.value)}
-                          title={o.choices
-                            .map((c) => coachLabel(o, c))
-                            .join("\n")}
-                        >
-                          {o.choices.map((c) => (
-                            <option key={c} value={c}>
-                              {c === o.coach ? c : coachLabel(o, c)}
-                            </option>
-                          ))}
-                        </select>
-                      )}
-                      {o.parts ? (
-                        <details className="transferDetails">
-                          <summary>Два билета</summary>
-                          {o.parts.map((p) => (
-                            <div key={p.category} className="transferLeg">
-                              {vehicle(p)}
-                              <div>
-                                <b>{p.times}</b>
+                </small>
+              )}
+            </div>
+          )}
+          {categories
+            .filter((c) => c === visibleMode)
+            .map((category) => {
+              const rows = listed.filter(
+                (o) =>
+                  o.leg === leg &&
+                  o.category === category &&
+                  (leg !== "hotel" || !staySource || o.provider === staySource),
+              );
+              if (leg === "hotel")
+                rows.sort(
+                  (a, b) =>
+                    Number(!!a.stale) - Number(!!b.stale) ||
+                    Number(!!a.estimate) - Number(!!b.estimate) ||
+                    (a.meters ?? Infinity) - (b.meters ?? Infinity) ||
+                    (a.amount ?? Infinity) - (b.amount ?? Infinity),
+                );
+              if (!rows.length) return null;
+              const late = (o) =>
+                leg === "out" && !!x.start && o.arrival?.slice(0, 10) > x.start;
+              const allLate = rows.every(late);
+              if (leg === "out" && x.start) {
+                const arrivalRank = (o) =>
+                  !o.arrival || o.arrival.slice(0, 10) === x.start
+                    ? 1
+                    : late(o)
+                      ? 2
+                      : 0;
+                rows.sort((a, b) => arrivalRank(a) - arrivalRank(b));
+              }
+              const limit = category === "Пересадка" ? 4 : 6;
+              const full = unfold === leg + category;
+              return (
+                <section key={category}>
+                  {leg === "hotel" && rows.some((o) => o.stale) && (
+                    <small className="stayNotice">
+                      Есть устаревшие предложения. Обновите цены перед выбором.
+                    </small>
+                  )}
+                  {leg === "hotel" &&
+                    rows.some((o) => o.nightly && !o.stale) && (
+                      <small className="stayNotice">
+                        ≈ По цене за ночь. Наличие на выбранные даты нужно
+                        проверить.
+                      </small>
+                    )}
+                  {allLate && (
+                    <div className="arrivalNotice">
+                      <span>
+                        Прибытие после начала мероприятия ({pretty(x.start)}).
+                      </span>
+                      <button className="plain" popoverTarget={filterId}>
+                        Изменить даты
+                      </button>
+                    </div>
+                  )}
+                  {rows
+                    .filter((o, i) => full || i < limit || selected(o))
+                    .map((o) => (
+                      <div
+                        key={o.id}
+                        className={
+                          "offerLine" +
+                          (leg !== "hotel" ? " transportRow" : " stayRow")
+                        }
+                      >
+                        <label>
+                          <input
+                            type="radio"
+                            name={filterId + leg}
+                            checked={selected(o)}
+                            onChange={() => select(o)}
+                          />
+                          {o.image && <HotelPhoto src={o.image} />}
+                          {leg !== "hotel" ? (
+                            <span className="routeColumns">
+                              <span className="journeyTime">
+                                <strong className="transferTimes">
+                                  {o.times?.split(" · ")[0] || o.title}
+                                </strong>
                                 <small>
-                                  {[p.number, p.detail]
+                                  {o.date && o.arrival
+                                    ? tripDates({
+                                        depart: o.date,
+                                        back: o.arrival.slice(0, 10),
+                                      }).replace(/\s*\d{4}\s*г\.$/, "")
+                                    : o.times?.split(" · ")[1] ||
+                                      pretty(o.date)}
+                                </small>
+                              </span>
+                              <span className="journeyPath">
+                                <span className="travelModes">
+                                  {(o.parts || [o])
+                                    .filter(
+                                      (p, i) =>
+                                        i === 0 ||
+                                        p.category !== o.parts[i - 1].category,
+                                    )
+                                    .map((p, i) => (
+                                      <React.Fragment key={i}>
+                                        {i > 0 && <ArrowRight />}
+                                        {vehicle(p)}
+                                      </React.Fragment>
+                                    ))}
+                                  {o.parts ? o.via : o.times ? o.title : ""}
+                                </span>
+                                <small>
+                                  {[
+                                    o.duration,
+                                    !o.parts && o.detail,
+                                    o.assistant && "ИИ",
+                                  ]
                                     .filter(Boolean)
                                     .join(" · ")}
                                 </small>
-                              </div>
-                              {p.amount && <Price o={p} />}
-                              <Ticket o={p} />
-                            </div>
-                          ))}
-                          <small>
-                            Переезд между вокзалом и аэропортом оплачивается
-                            отдельно.
-                          </small>
-                        </details>
-                      ) : (
-                        <Ticket o={o} />
-                      )}
-                    </div>
-                  ))}
-                {rows.length > limit && (
-                  <button
-                    className="textlink"
-                    onClick={() => setUnfold(full ? "" : leg + category)}
-                  >
-                    {full ? "Свернуть список" : "Показать все · " + rows.length}
-                  </button>
-                )}
-              </section>
-            );
-          })}
+                                {!allLate && late(o) && (
+                                  <small className="lateArrival">
+                                    После начала мероприятия
+                                  </small>
+                                )}
+                              </span>
+                            </span>
+                          ) : (
+                            <>
+                              {!o.image && vehicle(o)}
+                              <span
+                                className="grow min-w-0 stayInfo"
+                                title={[o.title, o.detail].join(" · ")}
+                              >
+                                <strong>{o.title}</strong>
+                                <small>{o.detail}</small>
+                                {o.provider && <small>{o.provider}</small>}
+                              </span>
+                            </>
+                          )}
+                          {leg !== "hotel" && <Carriers row={o} />}
+                          <span className="offerCost">
+                            <Price o={o} />
+                            {leg === "hotel" && !o.stale && (
+                              <small>
+                                {o.nightly
+                                  ? cost(o.nightly) + " × " + o.duration
+                                  : o.duration}
+                              </small>
+                            )}
+                          </span>
+                        </label>
+                        {o.coach && (
+                          <select
+                            className="coachSelect"
+                            aria-label={"Вагон · " + o.title}
+                            value={o.coach}
+                            onChange={(e) => select(o, e.target.value)}
+                            title={o.choices
+                              .map((c) => coachLabel(o, c))
+                              .join("\n")}
+                          >
+                            {o.choices.map((c) => (
+                              <option key={c} value={c}>
+                                {c === o.coach ? c : coachLabel(o, c)}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        {o.parts ? <TransferDetails o={o} /> : <Ticket o={o} />}
+                      </div>
+                    ))}
+                  {rows.length > limit && (
+                    <button
+                      className="textlink"
+                      onClick={() => setUnfold(full ? "" : leg + category)}
+                    >
+                      {full
+                        ? "Свернуть список"
+                        : "Показать все · " + rows.length}
+                    </button>
+                  )}
+                </section>
+              );
+            })}
         </div>
       )}
       <details className="requirements">
@@ -2621,48 +3031,6 @@ function TripEditor({
   );
 }
 
-function HotelProviders({ trip }) {
-  const city = (trip.to || "")
-    .split(/[,·]/)[0]
-    .toLowerCase()
-    .trim()
-    .replace(/^г\.\s*/, "");
-  const routes = [
-    ["ереван|yerevan|erevan|երևան", "yerevan", "luchshie-oteli-erevana"],
-    ["челябинск|chelyabinsk", "chelyabinsk", "oteli-v-chelyabinske"],
-    ["москва|moscow", "moscow", "oteli-v-moskve"],
-    [
-      "санкт-петербург|saint petersburg",
-      "saint-petersburg",
-      "oteli-v-sankt-peterburge",
-    ],
-    [
-      "ростов-на-дону|rostov-on-don",
-      "rostov-on-don",
-      "oteli-v-rostove-na-donu",
-    ],
-    ["казань|kazan", "kazan", "oteli-v-kazani"],
-    ["сочи|sochi", "sochi", "oteli-v-sochi"],
-  ].find(([names]) => names.split("|").includes(city));
-  if (!routes) return null;
-  const query = new URLSearchParams({
-    checkin: trip.depart,
-    checkout: trip.back,
-    adults: "1",
-  });
-  return (
-    <div className="row flex-wrap hotelProviders">
-      <Link url={"https://travel.yandex.ru/hotels/" + routes[1] + "/?" + query}>
-        Яндекс Путешествия
-      </Link>
-      <Link
-        url={"https://www.ozon.ru/travel/hotels/category/" + routes[2] + "/"}
-      >
-        Ozon Travel · отели города
-      </Link>
-    </div>
-  );
-}
 function HotelPhoto({ src }) {
   const [img, set] = useState("");
   React.useEffect(() => {
@@ -2681,6 +3049,7 @@ function HotelPhoto({ src }) {
 }
 export function Trips() {
   const { open, go } = useUI();
+  const [removing, remove] = useState<Entry | null>(null);
   const trips = db.entries.filter((x) => x.trip);
   const [selected, pick] = useState("");
   const x = trips.find((v) => v.id === selected) || trips[0];
@@ -2703,46 +3072,101 @@ export function Trips() {
             to = tripCity(t.to) || "Куда";
           const title = displayTitle(y);
           const short =
-            title.match(/\(([A-ZА-ЯЁ][A-ZА-ЯЁ\d. -]{1,18})\)/u)?.[1] ||
-            shortTitle(title);
+            (title + " " + y.title).match(
+              /[（(]([A-ZА-ЯЁ][A-ZА-ЯЁ\d. -]{1,18})[)）]/u,
+            )?.[1] || shortTitle(title);
           return (
-            <button
-              key={y.id}
-              className="routeTicket"
-              aria-pressed={x.id === y.id}
-              title={[title, t.to].filter(Boolean).join("\n")}
-              onClick={(e) => {
-                pick(y.id);
-                e.currentTarget.scrollIntoView({
-                  block: "nearest",
-                  inline: "nearest",
-                });
-              }}
-            >
-              <span className="ticketBody">
-                <strong>
-                  <span>{from}</span>
-                  <span aria-hidden="true">→</span>
-                  <span>{to}</span>
-                </strong>
-                <small>{tripDates(t)}</small>
-              </span>
-              <span className="ticketStub">
-                <TicketCheck />
-                <small>{short}</small>
-              </span>
-            </button>
+            <div className="ticketSlot" key={y.id}>
+              <button
+                className="routeTicket"
+                aria-pressed={x.id === y.id}
+                title={[title, t.to].filter(Boolean).join("\n")}
+                onClick={(e) => {
+                  pick(y.id);
+                  e.currentTarget.scrollIntoView({
+                    block: "nearest",
+                    inline: "nearest",
+                  });
+                }}
+              >
+                <span className="ticketBody">
+                  <strong>
+                    <span>{from}</span>
+                    <span aria-hidden="true">→</span>
+                    <span>{to}</span>
+                  </strong>
+                  <small>
+                    {tripDates({
+                      ...t,
+                      depart:
+                        (t.plan?.key === JSON.stringify(params(t)) &&
+                          t.plan.options?.find(
+                            (o) =>
+                              o.leg === "out" && t.plan.selected?.out === o.id,
+                          )?.date) ||
+                        t.depart,
+                    })}
+                  </small>
+                </span>
+                <span className="ticketStub">
+                  <small>{short}</small>
+                </span>
+              </button>
+              <DropdownMenu.Root>
+                <DropdownMenu.Trigger
+                  className="plain ticketMenu"
+                  aria-label={"Действия · " + to}
+                  title="Действия с поездкой"
+                >
+                  <Ellipsis />
+                </DropdownMenu.Trigger>
+                <DropdownMenu.Portal>
+                  <DropdownMenu.Content
+                    className="workspaceMenu"
+                    collisionPadding={10}
+                    align="end"
+                    sideOffset={4}
+                  >
+                    <DropdownMenu.Item onSelect={() => open(y.id)}>
+                      <TicketCheck />О мероприятии
+                    </DropdownMenu.Item>
+                    <DropdownMenu.Item
+                      className="removeTrip"
+                      onSelect={() => remove(y)}
+                    >
+                      <Trash2 />
+                      Удалить поездку
+                    </DropdownMenu.Item>
+                  </DropdownMenu.Content>
+                </DropdownMenu.Portal>
+              </DropdownMenu.Root>
+            </div>
           );
         })}
       </div>
-      <button
-        className="plain eventShortcut"
-        title={displayTitle(x)}
-        onClick={() => open(x.id)}
-      >
-        <span className="truncate">{displayTitle(x)}</span>
-        <ChevronRight />
-      </button>
+      {removing && (
+        <Modal title="Удалить поездку?" close={() => remove(null)}>
+          <strong>
+            {[tripCity(removing.trip.from), tripCity(removing.trip.to)]
+              .filter(Boolean)
+              .join(" → ")}{" "}
+            · {tripDates(removing.trip)}
+          </strong>
+          <p>Маршрут и смета будут удалены. Мероприятие и заявка останутся.</p>
+          <div className="row justify-end">
+            <button onClick={() => remove(null)}>Отмена</button>
+            <button
+              className="removeTrip"
+              onClick={() => {
+                change(removing.id, { trip: undefined });
+                remove(null);
+              }}
+            >
+              Удалить поездку
+            </button>
+          </div>
+        </Modal>
+      )}
       <TripEditor x={x} key={x.id} standalone />
     </div>
   );

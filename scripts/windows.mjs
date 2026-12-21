@@ -16,11 +16,11 @@ if (
 )
   throw Error("Unexpected Windows Electron archive");
 const asar = resolve(
-  "release/mac-arm64/SciAtlas.app/Contents/Resources/app.asar",
+  "release/mac-arm64/SciQuest.app/Contents/Resources/app.asar",
 );
 if (!fs.existsSync(asar)) throw Error("Run npm run package:mac first");
 const temp = fs.mkdtempSync(resolve("release/windows-"));
-const app = join(temp, "SciAtlas");
+const app = join(temp, "SciQuest");
 run("unzip", ["-q", zip, "-d", app]);
 fs.renameSync(
   join(app, "resources/default_app.asar"),
@@ -57,17 +57,17 @@ vi.setProductVersion(...nums, 0, 1033);
 vi.setStringValues(
   { lang: 1033, codepage: 1200 },
   {
-    FileDescription: "SciAtlas",
-    ProductName: "SciAtlas",
-    OriginalFilename: "SciAtlas.exe",
-    InternalName: "SciAtlas",
-    CompanyName: "SciAtlas",
+    FileDescription: "SciQuest",
+    ProductName: "SciQuest",
+    OriginalFilename: "SciQuest.exe",
+    InternalName: "SciQuest",
+    CompanyName: "SciQuest",
   },
 );
 vi.outputToResourceEntries(res.entries);
 res.outputResource(exe);
-fs.writeFileSync(join(app, "SciAtlas.exe"), Buffer.from(exe.generate()));
-run("zip", ["-qr", "windows.zip", "SciAtlas"], { cwd: temp });
+fs.writeFileSync(join(app, "SciQuest.exe"), Buffer.from(exe.generate()));
+run("zip", ["-qr", "windows.zip", "SciQuest"], { cwd: temp });
 fs.renameSync(
   join(temp, "windows.zip"),
   resolve("release/SciAtlas-" + version + "-win-x64.zip"),
