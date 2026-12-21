@@ -60,9 +60,22 @@ function facts(raw) {
       s,
     );
   const fees = [];
-  for (const m of s.matchAll(
-    /(?:организационн(?:ый|ого) взнос[а]?|орг\.?\s*взнос|регистрационный взнос|стоимость участия|registration fee)\s*([^.;:]{0,80}?)\s*(?:[:–—=-]|составляет|в размере)?\s*((?:[€$]\s*)?\d[\d ]*(?:[.,]\d+)?\s*(?:евро|руб(?:лей|ля)?|₽|€|EUR|CNY|USD|\$|тенге|KZT|BYN))/giu,
-  )) {
+  const { amount, currency } = require("./eventFees.cjs");
+  const feePhrase = String.raw`(?:организационн(?:ый|ого) взнос[а]?|орг\.?\s*взнос|регистрационный взнос|стоимость участия|registration fee|conference fee)\s*([^.;:]{0,80}?)\s*(?:[:–—=-]|составляет|в размере)?\s*`;
+  const registration = new RegExp(
+    feePhrase +
+      "(" +
+      amount +
+      "\\s*" +
+      currency +
+      "(?!\\p{L})|" +
+      currency +
+      "\\s*" +
+      amount +
+      "(?![\\d]|[.,]\\d))",
+    "giu",
+  );
+  for (const m of s.matchAll(registration)) {
     const label = m[1]
       .trim()
       .replace(/^(?:для|составляет)\s*/i, "")
@@ -75,10 +88,24 @@ function facts(raw) {
         .join(" · "),
     );
   }
-  for (const m of s.matchAll(
-    /(?:registration fee|conference fee)\s*[:–—-]?\s*(USD|CNY|EUR|€|\$)\s*(\d+(?:[.,]\d+)?)/gi,
-  ))
-    fees.push(m[2] + " " + m[1]);
+  const tariffs = s.match(
+    /(?:орг(?:анизационный)?\s*взнос|стоимость участия)[^.;]{0,112}составляет\s+(\d[\d ]{0,7}\s*руб.{1,220})/iu,
+  )?.[1];
+  if (tariffs) {
+    const labels = [];
+    for (const [, amount, mode] of tariffs.matchAll(
+      /(\d[\d ]{0,7})\s*руб\.?\s+(очное участие|дистанционное участие|заочное участие|участие в круглом столе)/giu,
+    ))
+      labels.push(
+        mode[0].toUpperCase() + mode.slice(1) + " · " + amount.trim() + " ₽",
+      );
+    if (labels.length >= 2) {
+      const first = labels[0].split(" · ")[1];
+      const index = fees.findIndex((f) => f.endsWith(first));
+      if (index >= 0) fees.splice(index, 1);
+      fees.push(...labels);
+    }
+  }
   const price = unique(fees).slice(0, 6);
   const attendance =
     /очно[-– ](?:дистанционн|заочн)|смешанн[а-я]* формат|гибридн|hybrid|in.person and online/i.test(
@@ -314,6 +341,14 @@ async function inspect(source, signal, html, existing = [], get = fetchPage) {
               result.venue = place.name.slice(0, 200);
           } catch {}
         }
+      const sections = require("./notices.cjs").sections(page, p.src);
+      if (
+        sections.length > 1 &&
+        new Set(sections.map((x) => x.title)).size > 1
+      ) {
+        if (!depth) result.sections = sections;
+        return;
+      }
       if (depth < 2) enqueue(materials(page, p.src), depth + 1);
       if (!depth && /^https:\/\/easychair\.org\/cfp\//i.test(source)) {
         const url = page.match(

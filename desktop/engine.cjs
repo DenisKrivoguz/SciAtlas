@@ -484,8 +484,28 @@ async function once(
   else if (settings.engine === "qwen") {
     if (web) {
       let results = [];
+      const rows = [];
       if (job) {
-        results = await search.retrieve(job, input, signal);
+        results = await search.retrieve(job, input, signal, async () => {
+          if (
+            input.group !== "events" ||
+            !input.topics?.length ||
+            rows.some((r) => search.eligible(r, job, input))
+          )
+            return [];
+          progress("Qwen · уточняю поисковые термины");
+          try {
+            return await require("./webstream.cjs").refine(
+              input,
+              job,
+              ask,
+              signal,
+            );
+          } catch {
+            signal.throwIfAborted();
+            return [];
+          }
+        });
       } else {
         const q =
           mode === "chat"
@@ -517,12 +537,16 @@ async function once(
       if (Array.isArray(results) && !results.length)
         throw Error("Нет доступных источников. Повторите поиск позже.");
       if (job) {
-        const rows = [];
         let errors = 0,
           attempts = 0;
         const batches = Array.isArray(results)
           ? [{ pending: results }]
           : results;
+        const compactReader = runtime.mobile
+          ? runtime
+          : input.group === "events" && runtime.lightweight?.()
+            ? require("../android/compact.cjs")
+            : null;
         let pageIndex = 0;
         for await (const { pending, structured, checked, total } of batches) {
           signal.throwIfAborted();
@@ -538,15 +562,15 @@ async function once(
           // A shared page can announce different calls in other years or countries.
           const scope = [job.code, input.from, input.to].join("|");
           if (!scan.scanned.has(scope)) scan.scanned.set(scope, new Set());
-          const pages = runtime.mobile
-            ? runtime.candidates(pending, input, scan.scanned.get(scope))
+          const pages = compactReader
+            ? compactReader.candidates(pending, input, scan.scanned.get(scope))
             : pending;
           const chunks = [];
           let chunk = [],
             size = 0;
           for (const result of pages) {
-            const n = JSON.stringify(result).length;
-            if (runtime.mobile) {
+            const n = JSON.stringify({ ...result, slots: undefined }).length;
+            if (compactReader) {
               chunks.push([result]);
               continue;
             }
@@ -559,6 +583,7 @@ async function once(
               chunks.push([
                 {
                   title: result.title?.slice(0, 280),
+                  slots: result.slots,
                   url: result.url,
                   summary: (result.summary || result.text || "").slice(0, 3100),
                 },
@@ -584,22 +609,35 @@ async function once(
                 await ask(
                   prompt +
                     " Используй только эти материалы и их точные ссылки. Верни все подходящие записи. " +
-                    JSON.stringify(batch),
+                    JSON.stringify(
+                      batch.map(({ slots, ...entry }) => ({
+                        ...entry,
+                        ...(slots?.length
+                          ? { dates: slots.slice(0, 4).map((x) => x.start) }
+                          : {}),
+                      })),
+                    ),
                   { mode, input, job, batch },
                 ),
               );
               const output = clean(
                 {
                   items: adapt(
-                    runtime.mobile ? runtime.attach(parsed, batch[0]) : parsed,
+                    compactReader
+                      ? compactReader.attach(parsed, batch[0])
+                      : parsed,
                     input,
                     job,
                   ),
                 },
                 new Set(batch.map((x) => url(x.url))),
               );
-              rows.push(...output);
-              scan.emit(output);
+              const checked =
+                input.group === "events"
+                  ? require("./dates.cjs").grounded(output, batch)
+                  : output;
+              rows.push(...checked);
+              scan.emit(checked);
             } catch (e) {
               signal.throwIfAborted();
               if (e.modelFailure) scan.failed(e);

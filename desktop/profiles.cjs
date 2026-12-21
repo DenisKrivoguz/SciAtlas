@@ -241,16 +241,81 @@ async function profiles({ mode, value }) {
       })
       .filter(Boolean);
   }
+  const id = q.split(/[?#]/)[0].split("/").filter(Boolean).pop() || "";
+  const orcid = /^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$/i.test(id)
+    ? id.toUpperCase()
+    : "";
+  if (mode === "orcidProfile") {
+    if (!orcid) throw Error("Проверьте номер ORCID");
+    const base = "https://pub.orcid.org/v3.0/" + orcid + "/";
+    const [person, works] = await Promise.allSettled([
+      get(base + "person", "ORCID"),
+      get(base + "works", "ORCID"),
+    ]);
+    if (person.status === "rejected" && works.status === "rejected")
+      throw person.reason;
+    const name = person.status === "fulfilled" ? person.value?.name : null;
+    const fullName =
+      name?.["credit-name"]?.value ||
+      [name?.["given-names"]?.value, name?.["family-name"]?.value]
+        .filter(Boolean)
+        .join(" ");
+    const papers =
+      works.status === "fulfilled"
+        ? (works.value.group || []).flatMap(
+            (g) => g["work-summary"]?.[0]?.title?.title?.value || [],
+          )
+        : [];
+    if (!fullName && !papers.length)
+      throw Error(
+        "Нет открытого имени и работ в ORCID. Попробуйте поиск по ФИО.",
+      );
+    return {
+      stats: { source: "ORCID", id: orcid, orcid, name: fullName },
+      papers,
+      partial: works.status === "rejected",
+    };
+  }
   if (mode === "find") {
-    const id = q.split(/[?#]/)[0].split("/").filter(Boolean).pop() || "";
     if (/^A\d+$/i.test(id))
       return [author(await alex("authors/" + id.toUpperCase(), {}))];
-    const params = /^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$/.test(id)
-      ? { filter: "orcid:" + id }
-      : { filter: "display_name.search:" + q.replace(/[,|:]/g, " ") };
-    return (await alex("authors", { ...params, per_page: 10 })).results.map(
-      author,
-    );
+    if (orcid) {
+      const res = await alex("authors", {
+        filter: "orcid:" + orcid,
+        per_page: 10,
+      });
+      return res.results
+        .map(author)
+        .filter((a) => a.orcid?.toUpperCase() === orcid);
+    }
+    const query = q.replace(/[,|:]/g, " ").replace(/\s+/g, " ").trim();
+    const search = async (term) =>
+      (
+        await alex("authors", {
+          filter: "display_name.search:" + term,
+          per_page: 10,
+        })
+      ).results.map(author);
+    const names = query.split(" ");
+    const results = await search(query);
+    if (!/[а-яё]/i.test(query) || names.length < 2 || results.length >= 5)
+      return results;
+    const latin =
+      "a b v g d e e zh z i i k l m n o p r s t u f kh ts ch sh shch _ y _ e yu ya".split(
+        " ",
+      );
+    const alternative = [names[1], names[0]]
+      .join(" ")
+      .toLowerCase()
+      .replace(
+        /[а-яё]/gu,
+        (c) => latin["абвгдеёжзийклмнопрстуфхцчшщъыьэюя".indexOf(c)],
+      )
+      .replace(/_/g, "");
+    const more = await search(alternative).catch(() => []);
+    return [
+      ...new Map([...results, ...more].map((r) => [r.id, r])).values(),
+    ].slice(0, 10);
   }
   if (mode === "works" && /^A\d+$/i.test(q)) {
     const stats = author(await alex("authors/" + q, {})),

@@ -40,6 +40,7 @@ try {
   await btn("Начать");
   await p.getByText("ChatGPT", { exact: true }).click();
   await btn("Продолжить");
+  await btn("Заполнить вручную");
   await field("Фамилия, имя, отчество", "Тест Пётр Иванович");
 
   await p.getByPlaceholder("Организация").fill("Ростов");
@@ -242,7 +243,9 @@ try {
   await btn("К оформлению");
   assert.equal(await p.locator(".bookingRow").count(), 2);
   await p.locator(".bookingRow input").first().check();
+  await btn("Фильтры поездки");
   await p.getByText("Следить за ценами", { exact: true }).click();
+  await btn("Готово");
   await btn("Свернуть");
   await btn("Обновить цены и маршрут");
   await p.getByText("К оформлению", { exact: true }).waitFor();
@@ -299,7 +302,8 @@ try {
   await btn("Настройки");
   await p.getByLabel("Тема", { exact: true }).selectOption("dark");
   await p.getByText("Qwen", { exact: true }).click();
-  await p.getByRole("button", { name: /Скачать Qwen/ }).waitFor();
+  await p.getByRole("button", { name: "Скачать Qwen3 0.6B" }).waitFor();
+  await p.getByRole("button", { name: "Скачать Qwen3 4B" }).waitFor();
   await snap("settings");
   await btn("Мобильность");
   await btn("Найти");
@@ -354,13 +358,13 @@ try {
   await app.evaluate(({ ipcMain }) => {
     ipcMain.removeHandler("checkUpdate");
     ipcMain.handle("checkUpdate", () => ({
-      version: "0.8.2",
+      version: "0.8.6",
       size: 128000000,
     }));
   });
   await btn("Настройки");
   await btn("Проверить обновления");
-  await p.getByRole("button", { name: /Скачать 0.8.2/ }).waitFor();
+  await p.getByRole("button", { name: /Скачать 0.8.6/ }).waitFor();
   await p.getByText("Проверять обновления при запуске").click();
   await snap("updates8");
   const about = p.getByRole("region", { name: "О приложении" });
@@ -378,6 +382,37 @@ try {
     .first()
     .evaluate((i) => i.decode());
   await about.locator(".university").evaluate((i) => i.decode());
+  assert.equal(await about.locator("span").innerText(), "@d_krivoguz");
+  const brand = await about.locator(".university").boundingBox();
+  const channel = await about.locator("a").last().boundingBox();
+  const profileText = await p
+    .locator('nav .bottom button[title="Личный кабинет"] span')
+    .first()
+    .evaluate((s) => {
+      const r = document.createRange();
+      r.selectNodeContents(s);
+      return r.getBoundingClientRect().width;
+    });
+  assert.ok(brand.width > 70 && Math.abs(brand.width - profileText) < 2);
+  const profileIcon = await p
+    .locator('nav .bottom button[title="Личный кабинет"] svg')
+    .first()
+    .boundingBox();
+  const telegramIcon = await about
+    .locator("a")
+    .last()
+    .locator("img")
+    .boundingBox();
+  const textLeft = await p
+    .locator('nav .bottom button[title="Личный кабинет"] span')
+    .first()
+    .boundingBox();
+  assert.ok(Math.abs(brand.x - textLeft.x) < 1);
+  assert.ok(
+    Math.abs(brand.x - (await about.locator("span").boundingBox()).x) < 1,
+  );
+  assert.ok(Math.abs(telegramIcon.x - profileIcon.x) < 1);
+  assert.ok(channel.y - (brand.y + brand.height) <= 6);
   await snap("aboutDark9");
   await p.getByLabel("Тема", { exact: true }).selectOption("light");
   await snap("about9");
@@ -385,6 +420,11 @@ try {
   await p.getByText("ChatGPT", { exact: true }).click();
   await app.evaluate(({ ipcMain }) => {
     ipcMain.removeHandler("run");
+    ipcMain.removeHandler("exchange");
+    ipcMain.handle("exchange", () => ({
+      date: "2026-10-14",
+      rates: { CNY: 12, VND: 0.003, USD: 80 },
+    }));
     let checked = false;
     ipcMain.handle("run", async (event, task) => {
       if (task.mode === "tags")
@@ -422,7 +462,7 @@ try {
               paperDue: "2027-08-30",
               dates: [{ label: "Оплата", date: "2027-09-10" }],
               attendance: "Очно и онлайн",
-              fees: "Слушатели · бесплатно\nДокладчики · 1650 ₽",
+              fees: "Слушатели · бесплатно\nДокладчики · 950 CNY\nСтуденты · 2 000 000 VND",
               city: "Казань",
               theme: "Климатология",
               languages: "русский, английский",
@@ -479,6 +519,13 @@ try {
     .filter({ hasText: "Научные чтения · тест" })
     .first();
   assert.match(await result.innerText(), /IEEE/);
+  const fee = result.locator(".feeShort");
+  await fee.filter({ hasText: /11\s400 ₽/ }).waitFor();
+  assert.match(await fee.getAttribute("title"), /950 CNY/);
+  assert.doesNotMatch(
+    await result.innerText(),
+    /Очно|университет|CNY|VND|бесплатно/i,
+  );
   await result.hover();
   await result.getByRole("button", { name: /Удалить из найденных/ }).click();
   assert.equal(await result.count(), 0);
@@ -497,6 +544,21 @@ try {
     .waitFor();
   assert.equal(await p.getByText(/Организаторы сообщают/).count(), 0);
   await snap("facts");
+  assert.match(await p.locator(".feeLine").innerText(), /6\s000 ₽/);
+  const infoFee = p.getByRole("button", { name: "Все тарифы и условия" });
+  await infoFee.hover();
+  const bubble = p.locator(".feeLine .factBubble:popover-open");
+  await bubble.waitFor();
+  assert.match(await bubble.innerText(), /14\.10\.2026/);
+  assert.match(await bubble.innerText(), /1 CNY = 12 ₽/);
+  await infoFee.click();
+  await bubble.waitFor();
+  await bubble.evaluate((el) =>
+    Promise.all(el.getAnimations().map((anim) => anim.finished)),
+  );
+  await p.screenshot({ path: "fee84.png", scale: "css" });
+  await infoFee.click();
+  await bubble.waitFor({ state: "hidden" });
   await p.getByRole("button", { name: "Сборник и индексация" }).hover();
   await p
     .getByText(/заявлено организатором/)
@@ -594,6 +656,32 @@ try {
   );
   assert.equal(data.entries.find((x) => x.trip).calendar, true);
   assert.equal(data.profile.name, "Тест Пётр Иванович");
+  assert.deepEqual(errors, []);
+  await app.evaluate(({ ipcMain }) => {
+    for (const key of ["load", "profile", "run"]) ipcMain.removeHandler(key);
+    ipcMain.handle("load", () => null);
+    ipcMain.handle("profile", () => ({
+      stats: { id: "0000-0002-1825-0097", source: "ORCID", name: "Тест" },
+      papers: ["Гидрология рек", "ГИС и климатология"],
+    }));
+    ipcMain.handle("run", (_, task) => {
+      globalThis.firstQuery = task.input;
+      return { items: [] };
+    });
+  });
+  await p.reload();
+  await btn("Начать");
+  await btn("Продолжить");
+  await field("Поиск автора", "0000-0002-1825-0097");
+  await btn("Загрузить");
+  const tag = p.locator(".setupReview .tags button[title]").first();
+  const removed = await tag.innerText();
+  await tag.click();
+  await btn("Найти конференции");
+  await p.locator(".resultHeading").first().waitFor();
+  const query = await app.evaluate(() => globalThis.firstQuery);
+  assert.equal(query.group, "events");
+  assert.ok(query.topics.length && !query.topics.includes(removed));
   assert.deepEqual(errors, []);
   console.log("PASS Mac workflow");
 } catch (e) {

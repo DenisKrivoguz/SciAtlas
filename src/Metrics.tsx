@@ -123,6 +123,7 @@ export function Lookup({
   peer = false,
   compact = false,
   onDone = () => {},
+  onBusy,
 }: any) {
   const { toast } = useUI();
   const [q, set] = useState(
@@ -137,9 +138,17 @@ export function Lookup({
     [found, show] = useState<any[]>([]),
     [busy, wait] = useState(""),
     [error, warn] = useState("");
+  const mounted = React.useRef(true);
+  React.useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   async function action(fn, label) {
     if (busy) return;
     wait(label);
+    onBusy?.(true);
     warn("");
     try {
       await fn();
@@ -147,9 +156,16 @@ export function Lookup({
       warn(fail(e));
     } finally {
       wait("");
+      if (mounted.current) onBusy?.(false);
     }
   }
+  const directId =
+    compact &&
+    /^(?:https?:\/\/(?:www\.)?orcid\.org\/)?\d{4}-\d{4}-\d{4}-\d{3}[\dX]\/?$/i.test(
+      q.trim(),
+    );
   function find() {
+    if (directId) return connect("orcidProfile", q.trim());
     action(async () => {
       show([]);
       const result = await api.profile({ mode: "find", value: q });
@@ -161,36 +177,48 @@ export function Lookup({
   function connect(mode, value) {
     action(async () => {
       const { stats, papers, partial } = await api.profile({ mode, value });
+      if (!mounted.current) return;
       const merged = mergeTitles(papers),
         n = merged.length - db.papers.length;
       const profile: Record<string, string> = {
         ...db.profile,
-        [stats.source]:
-          stats.source === "OpenAlex"
-            ? "https://openalex.org/" + stats.id
-            : "https://scholar.google.com/citations?user=" + stats.id,
+        ...(stats.source === "ORCID"
+          ? { orcid: stats.id }
+          : {
+              [stats.source]:
+                stats.source === "OpenAlex"
+                  ? "https://openalex.org/" + stats.id
+                  : "https://scholar.google.com/citations?user=" + stats.id,
+            }),
       };
       if (!profile.orcid && stats.orcid) profile.orcid = stats.orcid;
       if (!profile.latin && /^[a-z]/i.test(stats.name))
         profile.latin = stats.name;
-      if (!profile.name && !profile.latin) profile.name = stats.name;
+      if (!profile.name && !profile.latin && stats.name)
+        profile.name = stats.name;
       patch({
-        metrics: { ...db.metrics, [stats.source]: stats },
+        ...(stats.source === "ORCID"
+          ? {}
+          : { metrics: { ...db.metrics, [stats.source]: stats } }),
         profile,
         papers: merged,
         suggestions: [],
       });
       show([]);
-      toast(
-        (partial ? "Загружена часть списка. " : "") + "Добавлено работ · " + n,
-      );
-      onDone(stats.source);
+      if (!compact)
+        toast(
+          (partial ? "Загружена часть списка. " : "") +
+            "Добавлено работ · " +
+            n,
+        );
+      onDone(stats.source, partial);
     }, "Загружаю работы и показатели…");
   }
   return (
     <div className="stack">
       <div className="row">
         <Field
+          disabled={!!busy}
           aria-label={peer ? "Имя для сравнения" : "Поиск автора"}
           placeholder="Имя, ORCID или OpenAlex ID"
           value={q}
@@ -208,7 +236,7 @@ export function Lookup({
           onClick={find}
         >
           <Search />
-          {peer ? "Найти коллегу" : "Найти автора"}
+          {peer ? "Найти коллегу" : directId ? "Загрузить" : "Найти автора"}
         </button>
       </div>
       {busy && <small>{busy}</small>}

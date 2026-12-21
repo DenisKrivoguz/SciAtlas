@@ -10,6 +10,7 @@ import {
   Files,
 } from "lucide-react";
 import React from "react";
+import { eventFees } from "../desktop/eventFees.cjs";
 import { Entry, pretty, day } from "./model";
 import { flag, nation } from "./choices";
 import { Link } from "./ui";
@@ -148,63 +149,6 @@ export function organizer(x: Entry) {
       .trim()
   );
 }
-const prices = (s: string) => [
-  ...new Set(
-    (
-      s.match(
-        /(?:[€$]\s*\d+(?:[ \u00a0.,]\d+)*|\d+(?:[ \u00a0.,]\d+)*\s*(?:₽|€|руб(?:лей|ля)?|евро|USD|EUR|RUB|KZT|BYN|CNY|INR|VND|THB|тенге|юаней|\$)|бесплатно)/gi,
-      ) || []
-    ).map((v) => v.replace(/руб(?:лей|ля)?/i, "₽").replace(/евро/i, "€")),
-  ),
-];
-function rateLabel(s: string) {
-  const src = s.split(/ · | — |: /)[0].replace(/^для /i, "");
-  if (/дополнительн.{0,14}страниц/i.test(src)) return "Доп. страница";
-  if (/таможенн/i.test(src)) return "РФ и ТС";
-  if (/граждан россии/i.test(src)) return "РФ";
-  if (/групп/i.test(src)) return "Группы";
-  if (/студент|аспирант/i.test(src)) return "Студенты";
-  if (/слушател|без публикаци/i.test(src)) return "Слушатели";
-  if (/автор|стать[ия]|докладчик/i.test(src)) return "Авторы";
-  if (/без членств/i.test(src)) return "Без членства";
-  if (/член[ыа]/i.test(src)) return "Члены";
-  return src !== s && src.length < 21 && !prices(src).length ? src : "Участие";
-}
-function rates(raw = "") {
-  const rows = raw.split(/\n|;\s*/).flatMap((line) => {
-    const nums = prices(line);
-    if (!nums.length) return [];
-    const label = rateLabel(line);
-    return [{ label, nums, raw: line }];
-  });
-  const main = rows.filter((x) => !/Доп\.|Группы/.test(x.label));
-  const group = new Map<string, string[]>();
-  for (const { label, nums } of main.length ? main : rows)
-    group.set(label, [...new Set([...(group.get(label) || []), ...nums])]);
-  return [...group]
-    .map(([label, nums]) => {
-      const unit = (s: string) => s.replace(/[\d\s.,]/g, "").toLowerCase();
-      const amounts = nums.filter((n) => unit(n) === unit(nums[0]));
-      const sorted = amounts.sort(
-        (a, b) =>
-          parseFloat(a.replace(/[^\d.]/g, "")) -
-          parseFloat(b.replace(/[^\d.]/g, "")),
-      );
-      return { label, price: (sorted.length > 1 ? "от " : "") + sorted[0] };
-    })
-    .sort(
-      (a, b) =>
-        Number(b.label === "Слушатели") - Number(a.label === "Слушатели"),
-    );
-}
-export const briefCost = (s = "") =>
-  [
-    ...new Set(
-      rates(s)
-        .slice(0, 2)
-        .map((r) => r.price),
-    ),
-  ].join(" / ");
 export function country(x: Entry) {
   return /^[A-Z]{2}$/.test(x.countryCode || "")
     ? flag(x.countryCode!) + " " + nation(x.countryCode!)
@@ -414,7 +358,11 @@ function EventFacts({ x }: { x: Entry }) {
     .filter(Boolean)
     .join("\n\n");
   const codes = eventCodes(x);
-  const costs = rates(x.fees);
+  const { rows: costs, hint: feeDetails } = eventFees(
+    x.fees,
+    db.exchange,
+    x.countryCode,
+  );
   const format = participation(x.attendance);
   const period =
     x.start &&
@@ -532,14 +480,14 @@ function EventFacts({ x }: { x: Entry }) {
             <div className="feeLine">
               {costs.length ? (
                 costs.slice(0, 3).map((c) => (
-                  <span key={c.label}>
+                  <span key={c.label} title={feeDetails}>
                     {c.label} <strong>{c.price}</strong>
                   </span>
                 ))
               ) : (
                 <span>Уточняется</span>
               )}
-              <Hint text={x.fees} label="Все тарифы и условия" />
+              <Hint text={feeDetails} label="Все тарифы и условия" />
             </div>
           </div>
         )}

@@ -302,8 +302,12 @@ dialog,
   .date {
     max-width: 104px;
   }
-  .entry .searchMeta span:not(.venueShort) {
-    display: none;
+  .entry .searchMeta {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .entry .searchMeta .venueShort + .feeShort::before {
+    content: none;
   }
   .entry .searchMeta .venueShort {
     max-width: 100%;
@@ -377,27 +381,6 @@ dialog,
   .notice progress {
     max-width: 55px;
   }
-}
-
-.qwenChoices > .row {
-  padding: 10px 0;
-  gap: 8px;
-}
-.qwenChoices > .row + .row {
-  border-top: 1px solid var(--rule);
-}
-.qwenChoices small {
-  display: block;
-  margin-top: 3px;
-}
-.qwenChoices button,
-.qwenChoices span {
-  flex-shrink: 0;
-  color: var(--blue);
-}
-.qwenChoices span {
-  font-weight: 500;
-  gap: 4px;
 }
 
 /* Portrait and touch */
@@ -570,6 +553,18 @@ button[data-slot],
   min-height: 40px;
   line-height: 1.35;
   gap: 11px;
+}
+.frame nav .aboutSci a {
+  font-size: 14px;
+  min-height: 36px;
+  gap: 11px;
+}
+.frame nav .aboutSci img:not(.university) {
+  width: 17px;
+  height: 17px;
+}
+.frame:not(.mini) nav .brandWidth {
+  margin-inline-start: 28px;
 }
 .frame nav .navLabel {
   min-height: 34px;

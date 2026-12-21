@@ -1,4 +1,4 @@
-import { About } from "./About";
+import { Button } from "@/components/ui/button";
 import { Updates } from "./Updates";
 import { Metrics, Lookup } from "./Metrics";
 import { Choice, areas, places, countries, nation, positions } from "./choices";
@@ -79,13 +79,13 @@ export function Settings({ compact = false }) {
           [
             "qwen",
             "Qwen",
-            mobile
-              ? s?.activeQwen
-                ? s.activeQwen === "lite"
-                  ? "Qwen3 0.6B"
-                  : "Qwen3 1.7B"
-                : "На устройстве"
-              : "Qwen3 4B",
+            s?.activeQwen === "lite"
+              ? "Qwen3 0.6B"
+              : s?.activeQwen === "standard"
+                ? mobile
+                  ? "Qwen3 1.7B"
+                  : "Qwen3 4B"
+                : "На устройстве",
             Cpu,
           ],
         ].map(([k, title, hint, Icon]: any) => (
@@ -148,14 +148,18 @@ export function Settings({ compact = false }) {
           {problem && <div role="alert">{problem}</div>}
         </>
       )}
-      {mobile &&
-        cfg.engine === "qwen" &&
+      {cfg.engine === "qwen" &&
         s &&
         (s.supported ? (
           <div className="qwenChoices">
             {[
               ["lite", "Облегчённая", "0.6B", "639 МБ"],
-              ["standard", "Стандартная", "1.7B", "1,83 ГБ"],
+              [
+                "standard",
+                "Стандартная",
+                mobile ? "1.7B" : "4B",
+                mobile ? "1,83 ГБ" : "2,50 ГБ",
+              ],
             ].map(([variant, title, model, size]) => {
               const active = s.activeQwen === variant;
               const action = s[variant]
@@ -177,7 +181,9 @@ export function Settings({ compact = false }) {
                       Выбрана
                     </span>
                   ) : (
-                    <button
+                    <Button
+                      variant="outline"
+                      size="sm"
                       disabled={!!busy}
                       aria-label={action + " Qwen3 " + model}
                       onClick={() =>
@@ -185,40 +191,35 @@ export function Settings({ compact = false }) {
                       }
                     >
                       {action}
-                    </button>
+                    </Button>
                   )}
                 </div>
               );
             })}
+            {!mobile && !s.engineReady && (
+              <small>
+                При первой загрузке потребуется ещё{" "}
+                {api.platform === "win32" ? "28" : "18"} МБ для запуска Qwen.
+              </small>
+            )}
           </div>
         ) : (
-          <div>Для Qwen нужен процессор ARM64</div>
+          <div>
+            {mobile
+              ? "Для Qwen нужен процессор ARM64"
+              : "Для Qwen нужен Mac с Apple Silicon или Windows x64"}
+          </div>
         ))}
-      {!mobile && cfg.engine && s && (
+      {!mobile && cfg.engine === "codex" && s && (
         <div className="row inset flex-wrap">
           <b>
-            {cfg.engine === "qwen"
-              ? s.qwen
-                ? "Qwen готова к работе"
-                : s.partial
-                  ? "Загрузка приостановлена"
-                  : "Qwen3 4B"
-              : s.login
-                ? "Вход через ChatGPT выполнен"
-                : s.codex
-                  ? "Codex установлен"
-                  : "Установите Codex"}
+            {s.login
+              ? "Вход через ChatGPT выполнен"
+              : s.codex
+                ? "Codex установлен"
+                : "Установите Codex"}
           </b>
           <div className="grow" />
-          {cfg.engine === "qwen" && !s.qwen && (
-            <button
-              className="primary"
-              disabled={!!busy}
-              onClick={() => run("pull", { target: "qwen" }, refresh)}
-            >
-              {s.partial ? "Продолжить загрузку" : "Скачать Qwen · 2,52 ГБ"}
-            </button>
-          )}
           {cfg.engine === "codex" && !s.codex && (
             <button
               className="primary"
@@ -284,7 +285,6 @@ export function Settings({ compact = false }) {
               Первый запуск
             </button>
           </div>
-          <About open={(url) => api.open(url)} />
         </>
       )}
     </div>

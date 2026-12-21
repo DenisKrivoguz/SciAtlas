@@ -78,6 +78,13 @@ function publication(text) {
         s.length < 260;
       const context = follow ? prev + ". " + local : local;
       if (negative.test(context)) continue;
+      if (
+        name === "РИНЦ" &&
+        /постатейное размещение не предусмотрено|без постатейного|только метаданные сборника/i.test(
+          context,
+        )
+      )
+        continue;
       const ref = before.slice(-340);
       const lastMatch = (pattern) =>
         [...ref.matchAll(new RegExp(pattern.source, pattern.flags + "g"))].at(

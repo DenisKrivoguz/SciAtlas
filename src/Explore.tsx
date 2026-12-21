@@ -14,6 +14,7 @@ import {
   CollapsibleContent,
 } from "@/components/ui/collapsible";
 import { affinity } from "../desktop/topicMatch.cjs";
+import { eventFees } from "../desktop/eventFees.cjs";
 import { inRub } from "../desktop/exchange.cjs";
 import { point } from "../desktop/places.cjs";
 import {
@@ -36,10 +37,8 @@ import {
 } from "lucide-react";
 import { displayTitle, titleSearch, eventNames } from "./eventText";
 import {
-  organizer,
   eventCodes,
   participation,
-  briefCost,
   Facts,
   agency,
   shortTitle,
@@ -126,7 +125,13 @@ export const regions = () => [
   ),
 ];
 export function Explore({ group }: { group: Kind }) {
-  const { run, busy, toast, go, open } = useUI();
+  const { run, busy, toast, go, open, firstSearch } = useUI();
+  React.useEffect(() => {
+    if (group === "events" && firstSearch?.current && !busy) {
+      firstSearch.current = false;
+      start();
+    }
+  }, [group, firstSearch, busy]);
   const [view, setView] = useState("matching");
   const filters = React.useRef<HTMLDivElement>(null);
   const filterButton = React.useRef<HTMLButtonElement>(null);
@@ -967,6 +972,32 @@ function ResultAction({ x, active, reveal, enabled, children }: any) {
     </div>
   );
 }
+function EventMeta({ x }: { x: Entry }) {
+  const { brief, hint } = React.useMemo(
+    () => eventFees(x.fees, db.exchange, x.countryCode),
+    [x.fees, x.countryCode, db.exchange],
+  );
+  const location = where(x);
+  return (
+    <small className="searchMeta">
+      {location && (
+        <span
+          className="venueShort"
+          title={[x.venue || x.place, x.host, x.attendance]
+            .filter(Boolean)
+            .join("\n")}
+        >
+          {location}
+        </span>
+      )}
+      {brief && (
+        <span className="feeShort" title={hint}>
+          {brief}
+        </span>
+      )}
+    </small>
+  );
+}
 export function Rows({
   items,
   picked,
@@ -1011,22 +1042,7 @@ export function Rows({
                   {shortTitle(displayTitle(x))}
                 </b>
                 {x.group === "events" ? (
-                  <small className="searchMeta">
-                    <span className="venueShort" title={x.venue || x.place}>
-                      {where(x)}
-                    </span>
-                    {organizer(x) && organizer(x).length < 21 && (
-                      <span title={x.host}>{organizer(x)}</span>
-                    )}
-                    {participation(x.attendance) && (
-                      <span title={x.attendance}>
-                        {participation(x.attendance)}
-                      </span>
-                    )}
-                    {briefCost(x.fees) && (
-                      <span title={x.fees}>{briefCost(x.fees)}</span>
-                    )}
-                  </small>
+                  <EventMeta x={x} />
                 ) : (
                   <small>
                     {[
@@ -1729,30 +1745,68 @@ function coachLabel(o, c) {
   return c + " · поезд " + (rail.estimate ? "≈ " : "от ") + cost(rail.amount);
 }
 let rateTask: Promise<any> | undefined;
-function useRates(required: boolean) {
+let lastMissingCheck = "";
+export function useRates(required: boolean, currencies = "") {
   React.useEffect(() => {
     if (!required) return;
     function refresh() {
-      if (db.exchange?.checked === day() || rateTask || document.hidden) return;
+      const today = day();
+      if (rateTask || document.hidden) return;
+      const key = today + ":" + currencies;
+      if (db.exchange?.checked === today && db.exchange.date <= today) {
+        const missing =
+          currencies &&
+          currencies.split(",").some((c) => !db.exchange?.rates[c]);
+        if (!missing || lastMissingCheck === key) return;
+      }
       rateTask = api
         .exchange()
-        .then((fx) => patch({ exchange: { ...fx, checked: day() } }))
+        .then((fx) => {
+          lastMissingCheck = key;
+          patch({ exchange: { ...fx, checked: today } });
+        })
         .catch(() => {})
         .finally(() => {
           rateTask = undefined;
         });
     }
     refresh();
-    const timer = setInterval(refresh, 60 * 60 * 1000);
+    const timer = setInterval(refresh, 15 * 60 * 1000);
+    window.addEventListener("online", refresh);
     document.addEventListener("visibilitychange", refresh);
     return () => {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("online", refresh);
     };
-  }, [required]);
+  }, [required, currencies]);
   return db.exchange;
 }
-function TripEditor({ x }: { x: Entry }) {
+function tripCity(raw = "") {
+  return raw
+    .split(/[,;·\n]/)[0]
+    .trim()
+    .replace(/^г\.\s*/i, "");
+}
+function tripDates(t) {
+  if (!t.depart || !t.back || t.back < t.depart)
+    return [pretty(t.depart), pretty(t.back)].filter(Boolean).join(" – ");
+  return new Intl.DateTimeFormat("ru-RU", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).formatRange(
+    new Date(t.depart + "T12:00:00"),
+    new Date(t.back + "T12:00:00"),
+  );
+}
+function TripEditor({
+  x,
+  standalone = false,
+}: {
+  x: Entry;
+  standalone?: boolean;
+}) {
   const { busy, run, toast, routes, queuedTrip } = useUI(),
     t = x.trip;
   const loading = routes.includes(x.id);
@@ -2061,6 +2115,31 @@ function TripEditor({ x }: { x: Entry }) {
             ))}
           </div>
         )}
+        {plan && (
+          <>
+            {" "}
+            <div className="checkPrices row flex-wrap">
+              <label
+                className="check"
+                title="Проверка за 60, 30, 14, 7 и 2 дня до выезда, когда SciAtlas открыт. Без ИИ."
+              >
+                <input
+                  type="checkbox"
+                  checked={!!t.watch}
+                  onChange={(e) => setT("watch", e.target.checked)}
+                />
+                Следить за ценами
+              </label>
+              {check && (
+                <small>
+                  {check <= day()
+                    ? "Проверка при работе приложения"
+                    : "Обновление " + pretty(check)}
+                </small>
+              )}
+            </div>
+          </>
+        )}
         <div className="row">
           <button
             className="primary ml-auto"
@@ -2071,12 +2150,15 @@ function TripEditor({ x }: { x: Entry }) {
           </button>
         </div>
       </div>
-      <div className="tripJourney">
-        <Route />
-        <strong>
-          {[t.from, t.to].filter(Boolean).join(" → ") || "Маршрут"}
-        </strong>
-      </div>
+      {!standalone && (
+        <div className="tripJourney" title={t.to}>
+          <Route />
+          <strong>
+            {[tripCity(t.from), tripCity(t.to)].filter(Boolean).join(" → ") ||
+              "Маршрут"}
+          </strong>
+        </div>
+      )}
       <div className="row flex-wrap tripActions">
         <button
           popoverTarget={filterId}
@@ -2089,22 +2171,23 @@ function TripEditor({ x }: { x: Entry }) {
           {classes.length ? " · " + classes.length : ""}
         </button>
         <small className="grow">
-          {[t.depart && pretty(t.depart), t.back && pretty(t.back)]
+          {[!standalone && tripDates(t), classes.join(", ")]
             .filter(Boolean)
-            .join(" – ")}
-          {classes.length ? " · " + classes.join(", ") : ""}
+            .join(" · ")}
         </small>
         <button
           className="primary"
           disabled={loading}
           onClick={() => search()}
+          aria-label={
+            plan && !loading && !invalid ? "Обновить цены и маршрут" : undefined
+          }
           title="Проверить расписание и цены (⌘↩)"
         >
           {plan ? <RefreshCw /> : <Search />}
           {loading
             ? "Ищу билеты и отели…"
-            : invalid ||
-              (plan ? "Обновить цены и маршрут" : "Подобрать маршрут и отели")}
+            : invalid || (plan ? "Обновить цены" : "Подобрать маршрут и отели")}
         </button>
         {plan && db.settings.engine && (
           <button
@@ -2117,7 +2200,7 @@ function TripEditor({ x }: { x: Entry }) {
               ? "Убрать из очереди"
               : busy === "Поиск объявлений"
                 ? "Цены через " + aiName + " после поиска"
-                : "Проверить другие тарифы · " + aiName}
+                : "Тарифы · " + aiName}
           </button>
         )}
         {plan?.ai && (
@@ -2195,17 +2278,19 @@ function TripEditor({ x }: { x: Entry }) {
                       (estimate ? "≈ " : "от ") +
                       sum
                     : "Выбрано " + chosen.length + " из " + legs.length}
-                  <small>
-                    {chosen
-                      .map(
-                        (o) =>
-                          legName[o.leg] +
-                          " · " +
-                          (o.via ? "через " + o.via : o.title) +
-                          (o.coach ? " · " + o.coach : ""),
-                      )
-                      .join("   /   ")}
-                  </small>
+                  {review && (
+                    <small>
+                      {chosen
+                        .map(
+                          (o) =>
+                            legName[o.leg] +
+                            " · " +
+                            (o.via ? "через " + o.via : o.title) +
+                            (o.coach ? " · " + o.coach : ""),
+                        )
+                        .join(" / ")}
+                    </small>
+                  )}
                 </div>
                 <button
                   title="Открыть список для оформления (⌘⇧↩)"
@@ -2352,29 +2437,6 @@ function TripEditor({ x }: { x: Entry }) {
               )}
             </section>
           )}
-          <div className="checkPrices row flex-wrap">
-            <label
-              className="check"
-              title="Проверка за 60, 30, 14, 7 и 2 дня до выезда, когда SciAtlas открыт. Без ИИ."
-            >
-              <input
-                type="checkbox"
-                checked={!!t.watch}
-                onChange={(e) => setT("watch", e.target.checked)}
-              />
-              Следить за ценами
-            </label>
-            {check && (
-              <small>
-                {check <= day()
-                  ? "Проверка при работе приложения"
-                  : "Обновление " + pretty(check)}
-              </small>
-            )}
-            {options.some((o) => o.leg === leg && o.estimate) && (
-              <small className="ml-auto">≈ Ориентир по направлению</small>
-            )}
-          </div>
           {leg === "hotel" && <HotelProviders trip={t} />}
           {fields.bag &&
             options.some(
@@ -2404,12 +2466,9 @@ function TripEditor({ x }: { x: Entry }) {
             return (
               <section key={category}>
                 <h4>
-                  {category === "Пересадка"
-                    ? "Через " + rows[0].via + " · отдельные билеты"
-                    : category}{" "}
-                  ·{" "}
+                  {category === "Пересадка" ? "С пересадкой" : category} ·{" "}
                   {leg === "hotel"
-                    ? pretty(t.depart) + " – " + pretty(t.back)
+                    ? tripDates(t)
                     : pretty(leg === "out" ? t.depart : t.back)}
                 </h4>
                 {rows
@@ -2425,18 +2484,14 @@ function TripEditor({ x }: { x: Entry }) {
                         />
                         {o.image && <HotelPhoto src={o.image} />}
                         {o.parts ? (
-                          <span className="connection grow min-w-0">
-                            {o.parts.map((p) => (
-                              <span key={p.category}>
-                                {vehicle(p)}
-                                <strong>{p.times}</strong>
-                                <small>
-                                  {p.number} · {p.detail}
-                                </small>
-                              </span>
-                            ))}
-                            <small>
-                              {o.wait} на переезд · трансфер отдельно
+                          <span className="grow min-w-0">
+                            <strong className="transferTimes">
+                              {o.times || o.title}
+                            </strong>
+                            <small className="transferVia">
+                              {vehicle(o.parts[0])}
+                              {vehicle(o.parts[1])} Через {o.via} · {o.wait} на
+                              пересадку
                             </small>
                           </span>
                         ) : (
@@ -2479,11 +2534,28 @@ function TripEditor({ x }: { x: Entry }) {
                         </select>
                       )}
                       {o.parts ? (
-                        <span className="partLinks">
+                        <details className="transferDetails">
+                          <summary>Два билета</summary>
                           {o.parts.map((p) => (
-                            <Ticket key={p.category} o={p} />
+                            <div key={p.category} className="transferLeg">
+                              {vehicle(p)}
+                              <div>
+                                <b>{p.times}</b>
+                                <small>
+                                  {[p.number, p.detail]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                                </small>
+                              </div>
+                              {p.amount && <Price o={p} />}
+                              <Ticket o={p} />
+                            </div>
                           ))}
-                        </span>
+                          <small>
+                            Переезд между вокзалом и аэропортом оплачивается
+                            отдельно.
+                          </small>
+                        </details>
                       ) : (
                         <Ticket o={o} />
                       )}
@@ -2506,7 +2578,7 @@ function TripEditor({ x }: { x: Entry }) {
         <summary>Расходы и экспорт</summary>
         <h3>
           Моя смета ·{" "}
-          {Object.values(t.expenses)
+          {Object.values(t.expenses ?? {})
             .reduce<number>((s, x) => s + Number(x), 0)
             .toLocaleString("ru-RU")}{" "}
           ₽
@@ -2525,7 +2597,7 @@ function TripEditor({ x }: { x: Entry }) {
               label={k}
               type="number"
               min="0"
-              value={t.expenses[k]}
+              value={t.expenses?.[k]}
               on={(v) => setT("expenses", { ...t.expenses, [k]: v })}
             />
           ))}
@@ -2536,7 +2608,7 @@ function TripEditor({ x }: { x: Entry }) {
               ext: "csv",
               text:
                 "\uFEFFСтатья;Сумма в рублях\n" +
-                Object.entries(t.expenses)
+                Object.entries(t.expenses ?? {})
                   .map(([k, v]) => k + ";" + Number(v))
                   .join("\n"),
             })
@@ -2623,31 +2695,55 @@ export function Trips() {
       </div>
     );
   return (
-    <div className="stack">
-      {trips.length > 1 && (
-        <Field
-          label="Поездка"
-          options={trips.map((y) => [
-            y.id,
-            [y.trip.to, pretty(y.trip.depart), displayTitle(y)]
-              .filter(Boolean)
-              .join(" · "),
-          ])}
-          value={x.id}
-          on={pick}
-        />
-      )}
-      <div className="row">
-        <Route />
-        <h2>
-          {[x.trip.from, x.trip.to].filter(Boolean).join(" → ") || "Поездка"}
-        </h2>
-        <button className="plain ml-auto" onClick={() => open(x.id)}>
-          О мероприятии <ChevronRight />
-        </button>
+    <div className="stack tripDesk">
+      <div className="ticketStrip" aria-label="Поездки" role="group">
+        {trips.map((y) => {
+          const t = y.trip,
+            from = tripCity(t.from) || "Откуда",
+            to = tripCity(t.to) || "Куда";
+          const title = displayTitle(y);
+          const short =
+            title.match(/\(([A-ZА-ЯЁ][A-ZА-ЯЁ\d. -]{1,18})\)/u)?.[1] ||
+            shortTitle(title);
+          return (
+            <button
+              key={y.id}
+              className="routeTicket"
+              aria-pressed={x.id === y.id}
+              title={[title, t.to].filter(Boolean).join("\n")}
+              onClick={(e) => {
+                pick(y.id);
+                e.currentTarget.scrollIntoView({
+                  block: "nearest",
+                  inline: "nearest",
+                });
+              }}
+            >
+              <span className="ticketBody">
+                <strong>
+                  <span>{from}</span>
+                  <span aria-hidden="true">→</span>
+                  <span>{to}</span>
+                </strong>
+                <small>{tripDates(t)}</small>
+              </span>
+              <span className="ticketStub">
+                <TicketCheck />
+                <small>{short}</small>
+              </span>
+            </button>
+          );
+        })}
       </div>
-      <div className="muted">{displayTitle(x)}</div>
-      <TripEditor x={x} key={x.id} />
+      <button
+        className="plain eventShortcut"
+        title={displayTitle(x)}
+        onClick={() => open(x.id)}
+      >
+        <span className="truncate">{displayTitle(x)}</span>
+        <ChevronRight />
+      </button>
+      <TripEditor x={x} key={x.id} standalone />
     </div>
   );
 }

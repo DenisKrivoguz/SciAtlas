@@ -1390,13 +1390,23 @@ progress {
 .searchMeta {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
 }
 .searchMeta span {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.searchMeta span[title],
+.entry .searchMeta .feeShort {
+  flex: none;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+.venueShort + .feeShort::before {
+  content: "·";
+  margin-right: 8px;
+  color: var(--sub);
+}
 .indexCodes {
   color: var(--blue);
 }
@@ -1634,8 +1644,8 @@ progress {
   max-width: 38ch;
 }
 .entry .searchMeta .venueShort {
-  color: var(--fg);
-  font-weight: 500;
+  color: var(--sub);
+  min-width: 0;
 }
 .entry .date:has(.indexCodes) {
   width: 154px;
@@ -1965,33 +1975,85 @@ progress {
   width: 12px;
   height: 12px;
 }
-.aboutSci > div {
+.qwenChoices > .row {
+  padding: 10px 0;
+  gap: 8px;
+}
+.qwenChoices > .row + .row {
+  border-top: 1px solid var(--rule);
+}
+.qwenChoices small {
+  display: block;
+  margin-top: 3px;
+}
+.qwenChoices span {
+  flex-shrink: 0;
+  color: var(--blue);
+}
+.qwenChoices span {
+  font-weight: 500;
+  gap: 4px;
+}
+.aboutSci {
   display: flex;
-  align-items: center;
-  gap: 12px 24px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
 }
 .aboutSci a {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 7px;
-  min-height: 36px;
-  font-weight: 500;
-  cursor: pointer;
-  color: inherit;
+  justify-content: flex-start;
+  gap: 9px;
+  min-height: 28px;
+  padding: 2px 9px;
+  border-radius: 7px;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 450;
   text-decoration: none;
 }
 .aboutSci a:hover {
-  color: var(--blue);
+  background: var(--hover);
 }
 .aboutSci img {
-  width: 22px;
-  height: 22px;
+  width: 16px;
+  height: 16px;
   object-fit: contain;
 }
+.frame:not(.mini) .brandWidth {
+  margin-inline-start: 25px;
+}
+.brandWidth {
+  max-width: 100%;
+  letter-spacing: -0.01em;
+}
+.brandWidth::before {
+  content: attr(data-label);
+  display: block;
+  white-space: nowrap;
+  visibility: hidden;
+  height: 0;
+}
 .aboutSci img.university {
-  width: 80px;
+  display: block;
+  width: 0;
+  min-width: 100%;
   height: auto;
+  aspect-ratio: 1604/518;
+}
+.mini .brandWidth {
+  width: 38px;
+}
+.mini .brandWidth::before {
+  content: none;
+}
+.mini .aboutSci a {
+  justify-content: center;
+  padding-inline: 0;
+}
+.mini .aboutSci span {
+  display: none;
 }
 .notice .processText {
   min-width: 0;
@@ -2437,4 +2499,274 @@ nav .workspaceName svg {
   color: var(--sub);
   font-weight: 400;
   font-size: 11px;
+}
+
+.setupSteps {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  color: var(--sub);
+  font-size: 12px;
+}
+.setupSteps span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-block: 5px;
+  border-bottom: 2px solid transparent;
+}
+.setupSteps [aria-current] {
+  color: var(--blue);
+  border-color: currentColor;
+  font-weight: 600;
+}
+.setupSteps svg {
+  width: 14px;
+  height: 14px;
+}
+.setupReview h4 {
+  margin: 0 0 8px;
+}
+.setupReview .nationPicker {
+  position: relative;
+}
+.setupReview .countryOptions {
+  position: static;
+  max-height: 140px;
+  width: min(238px, 100%);
+  box-shadow: none;
+}
+.profileSummary {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--rule);
+}
+.profileSummary small,
+.profileSummary summary {
+  display: block;
+  color: var(--sub);
+  margin-top: 5px;
+}
+.profileSummary summary {
+  color: var(--blue);
+  cursor: pointer;
+}
+.profileSummary ol {
+  max-height: 144px;
+  overflow: auto;
+  padding-right: 6px;
+  list-style: decimal inside;
+}
+.profileSummary li {
+  font-size: 12px;
+  margin: 6px 0;
+}
+.tripDesk {
+  container-type: inline-size;
+}
+.ticketStrip {
+  display: flex;
+  overflow-x: auto;
+  gap: 12px;
+  scroll-snap-type: x proximity;
+  padding: 3px 2px 6px;
+}
+.routeTicket {
+  display: grid;
+  flex: 0 0 min(366px, 94%);
+  grid-template-columns: minmax(0, 1fr) 91px;
+  text-align: left;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  border: 1px solid var(--rule);
+  border-radius: 13px;
+  scroll-snap-align: start;
+  min-height: 96px;
+  align-items: stretch;
+  box-shadow: none;
+}
+.routeTicket[aria-pressed="true"] {
+  border-color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 5%, var(--paper));
+}
+.ticketBody {
+  display: grid;
+  align-content: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 16px;
+}
+.ticketBody strong {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  letter-spacing: -0.02em;
+  font-weight: 620;
+  font-size: 15px;
+}
+.ticketBody strong span {
+  overflow-wrap: anywhere;
+}
+.ticketBody strong span:nth-child(2) {
+  color: var(--blue);
+}
+.ticketBody small {
+  color: var(--sub);
+  font-size: 12px;
+}
+.ticketStub {
+  border-inline-start: 1px dashed var(--rule);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px;
+  color: var(--sub);
+}
+.ticketStub small {
+  font-weight: 550;
+  font-size: 11px;
+  max-width: 100%;
+  text-align: center;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.ticketStub svg {
+  width: 20px;
+  height: 20px;
+}
+.routeTicket[aria-pressed="true"] .ticketStub {
+  color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 6%, transparent);
+  border-color: color-mix(in srgb, var(--blue) 45%, transparent);
+}
+.tripDesk .eventShortcut {
+  justify-content: flex-start;
+  align-self: start;
+  max-width: 100%;
+  padding: 0;
+  min-height: 22px;
+  color: var(--sub);
+  margin-top: -9px;
+}
+.tripDesk .eventShortcut svg {
+  flex-shrink: 0;
+}
+.tripOffers .offerLine {
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  padding: 13px 15px;
+  margin-top: 9px;
+  min-height: 72px;
+  gap: 14px;
+}
+.tripOffers .offerLine:has(:checked) {
+  border-color: var(--blue);
+  background-color: color-mix(in srgb, var(--blue) 5%, var(--paper));
+}
+.tripOffers .offerLine label {
+  gap: 12px;
+}
+.tripOffers .offerLine .transferTimes {
+  font-size: 16px;
+  letter-spacing: -0.018em;
+  font-variant-numeric: tabular-nums;
+}
+.tripOffers .transferVia {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  line-height: 1.55;
+  flex-wrap: wrap;
+}
+.tripOffers .transferVia svg {
+  width: 14px;
+  height: 14px;
+}
+.tripOffers .offerLine:has(.transferDetails) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+@container (width > 540px) {
+  .tripOffers .offerLine:has(.transferDetails):has(.coachSelect) {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+}
+.transferDetails summary {
+  color: var(--blue);
+  cursor: pointer;
+  font-size: 12px;
+}
+.transferDetails[open] {
+  grid-column: 1/-1;
+  border-top: 1px dashed var(--rule);
+  padding-top: 10px;
+}
+.transferLeg {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-block: 8px;
+  flex-wrap: wrap;
+}
+.transferLeg > div {
+  flex: 1;
+  min-width: 110px;
+}
+.transferLeg b {
+  font-variant-numeric: tabular-nums;
+}
+.tripOffers h4 {
+  color: var(--sub);
+  font-size: 12px;
+  font-weight: 550;
+  margin-top: 19px;
+}
+.tripOffers .offerCost .fare {
+  font-size: 15px;
+  font-weight: 620;
+}
+.tripOffers .offerCost small {
+  color: var(--sub);
+}
+.tripOffers .tripReview .tripTotal {
+  font-size: 15px;
+}
+@container (max-width:540px) {
+  .routeTicket {
+    grid-template-columns: minmax(0, 1fr) 70px;
+  }
+  .ticketBody {
+    padding: 10px;
+  }
+  .ticketBody strong {
+    font-size: 13px;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .tripOffers .offerLine {
+    padding: 11px;
+    gap: 9px;
+    flex-wrap: wrap;
+  }
+  .tripOffers .offerLine label {
+    flex: 1 1 100%;
+    gap: 8px;
+  }
+  .tripOffers .offerLine:has(.transferDetails) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .transferDetails summary {
+    margin-left: 26px;
+  }
+  .tripOffers .offerLine .transferTimes {
+    font-size: 14px;
+  }
+  .tripOffers .offerCost .fare {
+    font-size: 13px;
+  }
 }

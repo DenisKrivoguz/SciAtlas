@@ -13,11 +13,21 @@ const runtime = {
   url: "https://github.com/ggml-org/llama.cpp/releases/download/b13378/llama-b13378-bin-macos-arm64.tar.gz",
   bin: "llama-server",
 };
-const model = {
-  file: "Qwen3-4B-Q4_K_M.gguf",
-  size: 2497280256,
-  sha: "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
-  url: "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf",
+const models = {
+  lite: {
+    file: "Qwen3-0.6B-Q8_0.gguf",
+    label: "Qwen3 0.6B",
+    size: 639446688,
+    sha: "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031",
+    url: "https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf",
+  },
+  standard: {
+    label: "Qwen3 4B",
+    file: "Qwen3-4B-Q4_K_M.gguf",
+    size: 2497280256,
+    sha: "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
+    url: "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf",
+  },
 };
 const codex = {
   file: "codex-0.178.0.tgz",
@@ -57,9 +67,43 @@ const binary = (a) => {
     .find((n) => path.basename(n) === a.bin);
   return item ? path.join(dir, item) : "";
 };
-const ready = () =>
-  !!binary(runtime) && size(path.join(root, model.file)) === model.size;
-const partial = () => !!root && size(path.join(root, model.file + ".part")) > 0;
+const present = (model) =>
+  !!root && size(path.join(root, model.file)) === model.size;
+const partial = (model = models.standard) =>
+  !!root && size(path.join(root, model.file + ".part")) > 0;
+function qwenStatus() {
+  const engine = !!binary(runtime);
+  const standard = engine && present(models.standard),
+    lite = engine && present(models.lite);
+  let preferred;
+  if (standard && lite) {
+    try {
+      preferred = fs
+        .readFileSync(path.join(root, "active-qwen"), "utf8")
+        .trim();
+    } catch {}
+  }
+  const activeQwen =
+    lite && (!standard || preferred === "lite")
+      ? "lite"
+      : standard
+        ? "standard"
+        : "";
+  return {
+    standard,
+    lite,
+    activeQwen,
+    qwen: !!activeQwen,
+    standardPartial: partial(),
+    litePartial: partial(models.lite),
+    partial: partial() || partial(models.lite),
+    supported:
+      windows || (process.platform === "darwin" && process.arch === "arm64"),
+    engineReady: engine,
+  };
+}
+const ready = () => qwenStatus().qwen;
+const lightweight = () => qwenStatus().activeQwen === "lite";
 async function parallel(
   a,
   part,
@@ -144,7 +188,7 @@ async function download(a, dir, signal, progress, request = fetch) {
           ) +
           " ГБ.",
       );
-    if (a === model) {
+    if (a.label) {
       try {
         await parallel(a, part, start, signal, progress, request);
       } catch {
@@ -205,15 +249,22 @@ async function download(a, dir, signal, progress, request = fetch) {
   await fs.promises.rename(part, dest);
   return dest;
 }
-async function install(target, signal, progress) {
+async function install(target, signal, progress, variant = "standard") {
+  if (
+    target !== "codex" &&
+    (target !== "qwen" || !Object.hasOwn(models, variant))
+  )
+    throw Error("Неизвестная модель");
+  const model = models[variant];
   if (!windows && (process.platform !== "darwin" || process.arch !== "arm64"))
     throw Error("Нужен Mac с Apple Silicon или Windows x64");
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   const list = target === "codex" ? [codex] : [runtime, model];
   for (const a of list) {
-    if (a.bin ? binary(a) : ready()) continue;
+    signal.throwIfAborted();
+    if (a.bin ? binary(a) : present(a)) continue;
     const label =
-      a === model ? "Qwen3 4B" : a === runtime ? "Движок Qwen" : "Codex";
+      a === model ? model.label : a === runtime ? "Движок Qwen" : "Codex";
     progress("Подключение · " + label);
     const file = await download(a, root, signal, (n) =>
       progress(
@@ -247,6 +298,14 @@ async function install(target, signal, progress) {
       }
     }
   }
+  if (target === "qwen") {
+    signal.throwIfAborted();
+    if (!present(model) || !binary(runtime))
+      throw Error("Загрузка модели не завершена");
+    const dest = path.join(root, "active-qwen");
+    fs.writeFileSync(dest + ".tmp", variant, { mode: 0o600 });
+    fs.renameSync(dest + ".tmp", dest);
+  }
 }
 async function port() {
   const s = net.createServer();
@@ -262,8 +321,9 @@ function stop() {
   }
 }
 async function local(signal, progress) {
-  if (!ready()) throw Error("Скачайте Qwen в настройках или выберите ChatGPT.");
-  progress("Запускаю Qwen");
+  const model = models[qwenStatus().activeQwen];
+  if (!model) throw Error("Скачайте Qwen в настройках или выберите ChatGPT.");
+  progress("Запускаю " + model.label);
   const p = await port(),
     key = crypto.randomBytes(32).toString("hex");
   const base = "http://127.0.0.1:" + p,
@@ -310,7 +370,13 @@ async function local(signal, progress) {
         .then((r) => r.ok)
         .catch(() => false)
     ) {
-      return async (prompt) => {
+      return async (prompt, context) => {
+        if (
+          model === models.lite &&
+          context?.mode === "search" &&
+          context.input?.group === "events"
+        )
+          prompt = require("../android/compact.cjs").compact(prompt, context);
         const r = await fetch(base + "/v1/chat/completions", {
           headers,
           method: "POST",
@@ -336,6 +402,8 @@ async function local(signal, progress) {
 }
 module.exports = {
   configure,
+  qwenStatus,
+  lightweight,
   install,
   ready,
   partial,

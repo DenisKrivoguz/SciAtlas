@@ -310,7 +310,54 @@ async function queryPool(queries, signal) {
   );
   return results.filter(Boolean);
 }
-async function retrieve(job, input, signal) {
+async function retrieve(job, input, signal, refine) {
+  if (input.group === "events") {
+    const { topicQueries, stream } = require("./webstream.cjs");
+    const finder = require("./discover.cjs");
+    const queries = topicQueries(input, job, finder.queries(job, input));
+    const tasks = queries.map((q) => () => rss(q, signal));
+    const directories = finder.directories(job, input, page, signal);
+    // Handlers must be attached immediately even while another source is being read.
+    const lists = directories.map((p) => p.catch(() => null));
+    const indexes = lists.map((p) => async () => {
+      const rows = await p;
+      if (!rows) throw Error();
+      return rows;
+    });
+    const ordered = [];
+    while (indexes.length || tasks.length) {
+      if (indexes.length) ordered.push(indexes.shift());
+      if (tasks.length) ordered.push(tasks.shift());
+    }
+    return (async function* () {
+      const seen = new Set(),
+        pages = new Set();
+      yield* stream(
+        job,
+        input,
+        signal,
+        ordered,
+        undefined,
+        candidateURL,
+        seen,
+        pages,
+      );
+      if (refine && !signal.aborted) {
+        const more = await refine();
+        if (more.length)
+          yield* stream(
+            job,
+            input,
+            signal,
+            more.map((q) => () => rss(q, signal)),
+            undefined,
+            candidateURL,
+            seen,
+            pages,
+          );
+      }
+    })();
+  }
   const query = [
     input.type || input.раздел,
     job.country,
@@ -374,12 +421,6 @@ async function retrieve(job, input, signal) {
       ? "https://rscf.ru/contests/"
       : u,
   );
-  if (input.group === "events")
-    queries.splice(
-      0,
-      queries.length,
-      ...require("./discover.cjs").queries(job, input),
-    );
   const [directResults, feeds] = await Promise.all([
     Promise.allSettled([
       ...require("./discover.cjs").directories(job, input, page, signal),
@@ -410,22 +451,8 @@ async function retrieve(job, input, signal) {
     [...words, ...localTerms].filter((w) =>
       (r.title + " " + r.summary).toLowerCase().includes(w),
     ).length;
-  const buckets = results.map((r, i) =>
-    r.status === "fulfilled"
-      ? r.value
-          .filter((x) => {
-            if (input.group !== "events" || i < directResults.length)
-              return true;
-            const text = x.title + " " + x.summary;
-            return (
-              !!require("./discover.cjs").kindOf(text) ||
-              /call for papers|\bCFP\b|征文|ақпараттық хат|чтения|информационное письмо|IEEE/i.test(
-                text,
-              )
-            );
-          })
-          .sort((a, b) => score(b) - score(a))
-      : [],
+  const buckets = results.map((r) =>
+    r.status === "fulfilled" ? r.value.sort((a, b) => score(b) - score(a)) : [],
   );
   const out = [];
   const count = Math.max(0, ...buckets.map((b) => b.length));
@@ -436,9 +463,7 @@ async function retrieve(job, input, signal) {
       seen.add(x.url);
       out.push(x);
     }
-  return input.group === "events"
-    ? require("./discover.cjs").expand(out, signal, input)
-    : out;
+  return out;
 }
 function eligible(row, job, input) {
   if (input.group === "events" && row.source && !candidateURL(row.source))
@@ -802,6 +827,13 @@ async function supplements(input, signal, emit = () => {}, missed = []) {
         async () => accept(await institute(input, signal)),
       ]
     : [];
+  sources.push(async () =>
+    require("./directory.cjs")
+      .scan(input, signal, page, accept)
+      .catch(() => {
+        if (!signal.aborted) missed.push("Конференции.ru");
+      }),
+  );
   for (const job of jobs) {
     sources.push(async () => {
       const completed = await calendarPages(

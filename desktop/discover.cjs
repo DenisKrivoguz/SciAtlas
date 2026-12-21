@@ -136,10 +136,10 @@ const eventKinds = [
   ["Научная школа", /научная школа|summer school/iu],
   ["Семинар", /семинар|seminar/iu],
   ["Практикум", /практикум|воркшоп|workshop/iu],
-  ["Форум", /форум|forum/iu],
+  ["Форум", /форум|forum|论坛/iu],
   [
     "Конференция",
-    /конференц|conference|大会|会议|hội thảo|hội nghị|գիտաժողով|konferensiya|ประชุมวิชาการ|konferensi/iu,
+    /конференц|conference|大会|会议|hội (?:thảo|nghị)|գիտաժողով|konferensiya|ประชุมวิชาการ|konferensi/iu,
   ],
 ];
 const kindOf = (s) => eventKinds.find(([, re]) => re.test(s))?.[0];
@@ -156,7 +156,7 @@ function passage(body, input) {
       (part.includes(input.from?.slice(0, 4)) ? 5 : 0) +
       (query && part.toLowerCase().includes(query) ? 5 : 0) +
       (topics.length && matchEventTopics({ title: part }, topics).length
-        ? 4
+        ? 12
         : 0) +
       (kindOf(part) ? 1 : 0);
     if (score > top) {
@@ -169,7 +169,7 @@ function passage(body, input) {
   return match.trim() + " … " + excerpt(body.replace(match, " "));
 }
 // Yield small batches. One slow host must not hold up the whole list.
-async function* expand(rows, signal, input, read = inspect) {
+async function* expand(rows, signal, input, read = inspect, seen = new Set()) {
   const { matchEventTopics } = require("./topicMatch.cjs");
   const hits = (s) => matchEventTopics({ title: s }, input.topics || []).length;
   const rank = (r) => {
@@ -183,7 +183,6 @@ async function* expand(rows, signal, input, read = inspect) {
   const ranked = rows
     .map((row) => ({ row, score: rank(row) }))
     .sort((a, b) => b.score - a.score);
-  const seen = new Set();
   for (let i = 0; i < ranked.length; i += 3) {
     signal.throwIfAborted();
     const batch = ranked.slice(i, i + 3).map((x) => x.row);
@@ -195,7 +194,80 @@ async function* expand(rows, signal, input, read = inspect) {
       structured = [];
     for (const [j, r] of batch.entries()) {
       const data = results[j].value;
-      for (const row of data?.structured || []) {
+      if (data?.sections?.length) {
+        for (const section of data.sections) {
+          if (
+            !seen.has(section.url) &&
+            require("./notices.cjs").within(section.title, input)
+          ) {
+            seen.add(section.url);
+            ranked.push({ row: { ...section, siteCountry: r.siteCountry } });
+          }
+        }
+        continue;
+      }
+      const main = data?.docs?.find((doc) => !doc.depth);
+      const extra = [];
+      if (main) {
+        const vn = require("./notices.cjs").vietnamese(
+          r.title,
+          main.body,
+          main.url,
+        );
+        if (vn) extra.push(vn);
+        if (r.section && r.siteCountry) {
+          const dates = require("./notices.cjs").russianDate(r.title);
+          const city = r.title.match(
+            /(?:^|[, (])г\.\s*([А-ЯЁ][а-яё-]+(?:[ -][А-ЯЁ][а-яё-]+)*)/u,
+          )?.[1];
+          const sameDate =
+            dates &&
+            city &&
+            main.body.includes(city) &&
+            require("./notices.cjs").russianDate(main.body)?.start ===
+              dates.start;
+          if (city && sameDate)
+            extra.push({
+              title: r.title,
+              city,
+              source: main.url,
+              countryCode: r.siteCountry,
+              ...dates,
+              deadline: require("./notices.cjs").submissionDate(
+                main.body,
+                dates.start,
+              ),
+              evidence: r.title,
+            });
+        }
+      }
+      for (const row of [...(data?.structured || []), ...extra]) {
+        if (
+          !require("./venues.cjs").inRange(row, {
+            ...input,
+            countries: [input.countryCode],
+          })
+        )
+          continue;
+        if (
+          main &&
+          row.source === main.url &&
+          (data.structured?.length || 0) <= 1
+        ) {
+          const proof = passage(main.body, input).split(" … ")[0].slice(0, 560);
+          row.evidence = [row.evidence, proof].join(" ");
+          for (const k of [
+            "fees",
+            "languages",
+            "indexing",
+            "indexHistory",
+            "xploreStatus",
+            "attendance",
+            "ieeeRole",
+            "email",
+          ])
+            if (data[k]) row[k] = data[k];
+        }
         const kind = kindOf(row.title) || kindOf(row.evidence);
         if (
           !kind ||
@@ -212,15 +284,31 @@ async function* expand(rows, signal, input, read = inspect) {
       }
       for (const doc of data?.docs || []) {
         if (!kindOf(doc.body) && !kindOf(r.title)) continue;
-        if (!seen.has(doc.url))
-          pages.set(doc.url, {
-            url: doc.url,
-            title: doc.depth ? doc.title + " · " + r.title : r.title,
-            summary: passage(doc.body, input),
-          });
+        if (doc.url === r.url || !seen.has(doc.url)) {
+          const proof = passage(doc.body, input);
+          const allDates = require("./dates.cjs").schedule(doc.body);
+          const slots = allDates.filter(
+            (d) =>
+              (!input.from || (d.end || d.start) >= input.from) &&
+              (!input.to || d.start <= input.to),
+          );
+          const title = doc.depth ? doc.title + " · " + r.title : r.title;
+          const summary = [slots[0]?.quote, proof].filter(Boolean).join(" … ");
+          if (slots.length || !allDates.length)
+            pages.set(doc.url, {
+              url: doc.url,
+              title,
+              summary,
+              ...(slots.length ? { slots } : {}),
+            });
+        }
       }
-      if (!seen.has(r.url) && !pages.has(r.url) && !data?.docs?.length)
-        pages.set(r.url, r);
+      if (!pages.has(r.url) && !data?.docs?.length && !r.section) {
+        const slots = require("./dates.cjs").schedule(
+          [r.title, r.summary].join(" "),
+        );
+        if (slots.length) pages.set(r.url, { ...r, slots });
+      }
     }
     const exact = new Set(structured.map((r) => r.source));
     const pending = [...pages.values()].filter((r) => !exact.has(r.url));
@@ -237,8 +325,16 @@ async function* expand(rows, signal, input, read = inspect) {
 // supplies candidates only. Conditions must come from the linked record.
 const directoriesByGroup = {
   events: {
-    RU: ["https://events.spbu.ru/"],
-    CN: ["https://genetics.cas.cn/jixs/yg/index.html"],
+    RU: [
+      "https://events.spbu.ru/",
+      "https://kgmtu.ru/nauka/konferencii-na-baze-fgbou-vo-kgmtu",
+      "https://konferenciya.ru/",
+    ],
+    VN: ["https://khcn.hcmunre.edu.vn/category/hoi-thao/hoi-thao-quoc-te/"],
+    CN: [
+      "https://genetics.cas.cn/jixs/yg/index.html",
+      "https://geo.ecnu.edu.cn/hylt/list.htm",
+    ],
   },
   funds: { CN: ["https://www.nsfc.gov.cn/"], VN: ["https://nafosted.gov.vn/"] },
 };
@@ -246,7 +342,7 @@ function announcements(html, base, group) {
   const { decodeHtml } = require("./profiles.cjs");
   const pattern =
     group === "events"
-      ? /конференц|симпозиум|научн\S* школ|конгресс|семинар|会议|大会|研讨会|论坛|conference|symposium|workshop|hội thảo/iu
+      ? /конференц|симпозиум|научн\S* школ|конгресс|семинар|会议|大会|研讨会|论坛|conference|symposium|workshop|hội (?:thảo|nghị)|mời viết bài/iu
       : /指南|征集|项目申请|mời nộp|tiếp nhận hồ sơ|thông báo.{0,90}(?:tài trợ|đề tài)|call for proposals/iu;
   const found = new Map();
   for (const [, href, text] of html.matchAll(
@@ -288,9 +384,27 @@ function directories(job, input, page, signal) {
   return (directoriesByGroup[input.group]?.[job.code] || []).map(
     async (url) => {
       const html = await page(url, signal);
-      const rows = announcements(html, url, input.group);
+      const { sections, within } = require("./notices.cjs");
+      const letters = input.group === "events" ? sections(html, url) : [];
+      const linked = letters
+        .filter((r) => within(r.title, input))
+        .map((r) => ({ ...r, siteCountry: job.code }));
+      const rows = announcements(html, url, input.group).filter(
+        (row) => input.group !== "events" || within(row.title, input),
+      );
       const v = require("./venues.cjs");
-      if (url !== v.spbu) return rows;
+      if (url !== v.spbu)
+        return [
+          ...linked,
+          ...rows.filter(
+            (r) =>
+              !letters.some((l) => l.url === r.url) &&
+              !/(?:programma|программа|архив|tài trợ|会议快报|通讯报道)/iu.test(
+                r.title + " " + r.url,
+              ) &&
+              !r.url.includes("/category/"),
+          ),
+        ];
       const dated = v.university(html);
       const known = new Set(dated.map((r) => r.sourceUrl));
       const current = new Set(
@@ -302,6 +416,7 @@ function directories(job, input, page, signal) {
 }
 module.exports = {
   queries,
+  english,
   expand,
   directories,
   announcements,

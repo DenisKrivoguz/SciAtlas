@@ -1,7 +1,7 @@
 {
   "name": "sciatlas",
   "productName": "SciAtlas",
-  "version": "0.8.2",
+  "version": "0.8.5",
   "author": "SciAtlas",
   "description": "Конференции, гранты и научные поездки",
   "private": true,
@@ -48,6 +48,7 @@
     "files": [
       "dist/**/*",
       "desktop/*.cjs",
+      "android/compact.cjs",
       "package.json",
       "!**/._*"
     ],

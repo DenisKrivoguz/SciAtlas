@@ -23,7 +23,13 @@ function parseRates(xml) {
   return { date, rates };
 }
 async function exchange() {
-  const r = await fetch(endpoint, {
+  // The undated feed can already contain tomorrow's rates.
+  const date = new Date()
+    .toLocaleDateString("sv-SE")
+    .split("-")
+    .reverse()
+    .join("/");
+  const r = await fetch(endpoint + "?date_req=" + date, {
     signal: AbortSignal.timeout(9000),
     redirect: "error",
   });

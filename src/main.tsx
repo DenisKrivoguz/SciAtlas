@@ -1,3 +1,6 @@
+import { Button } from "@/components/ui/button";
+import { Countries } from "./choices";
+import { parseFees } from "../desktop/eventFees.cjs";
 import { useDrawerGesture } from "./mobile";
 import { nextCheck, params, updatePlan } from "./tripPlan";
 import { titleSearch, displayTitle } from "./eventText";
@@ -25,7 +28,6 @@ import {
   Search,
   ArrowUp,
   ArrowRight,
-  Compass,
   FileText,
   MapPin,
   Check,
@@ -65,6 +67,7 @@ import {
   Empty,
   Link,
 } from "./ui";
+import { About } from "./About";
 import { Lookup } from "./Metrics";
 import {
   autoTags,
@@ -73,7 +76,7 @@ import {
   currentEventTopics,
 } from "./model";
 import { Settings, Profile } from "./Personal";
-import { Manual, Detail, Rows, Explore, Trips } from "./Explore";
+import { Manual, Detail, Rows, Explore, Trips, useRates } from "./Explore";
 import {
   SidebarHeader,
   SidebarContent,
@@ -112,82 +115,168 @@ const groups = [
   ["Моя работа", "applications", "trips", "favorites", "contacts"],
 ];
 function Welcome() {
-  const [step, set] = useState(0);
+  const { busy, go, firstSearch } = useUI();
+  const [step, set] = useState(0),
+    [importing, wait] = useState(false),
+    [incomplete, partial] = useState(false);
+  const [countries, areas] = useState<string[]>(
+    db.criteria.events?.countries || ["RU"],
+  );
   const close = () => patch({ welcome: false });
+  const disabled = importing || !!busy;
+  function search() {
+    if (disabled || !countries.length || !allTags().length) return;
+    const events = {
+      ...db.criteria.events,
+      countries,
+      manualTopics: false,
+      period: "12",
+    };
+    firstSearch.current = true;
+    patch({ welcome: false, criteria: { ...db.criteria, events } });
+    go("events");
+  }
+  function review(tags: string[]) {
+    const fromTitles = autoTags();
+    patch({
+      ignoredTopics: [
+        ...new Set([
+          ...(db.ignoredTopics || []),
+          ...fromTitles.filter((t) => !tags.includes(t)),
+        ]),
+      ].filter((t) => !tags.includes(t)),
+      tags: {
+        ...db.tags,
+        current: tags.filter((t) => !fromTitles.includes(t)),
+      },
+    });
+  }
   return (
     <Modal
       title={
         [
           "Добро пожаловать в SciAtlas",
           "Научный помощник",
-          "Личный кабинет",
-          "Темы поиска",
+          "Научный профиль",
+          "Темы и страны",
         ][step]
       }
       close={close}
     >
+      {step > 0 && (
+        <div className="setupSteps" aria-label="Этапы настройки">
+          {["Помощник", "Профиль", "Поиск"].map((label, i) => (
+            <span
+              key={label}
+              aria-current={step === i + 1 ? "step" : undefined}
+            >
+              {step > i + 1 ? <Check /> : i + 1} {label}
+            </span>
+          ))}
+        </div>
+      )}
       {step === 0 && (
         <div className="welcome">
-          <img src="./mark.png" width="122" alt="" />
-          <h2>Наука и возможности</h2>
+          <img src="./mark.png" width="102" alt="" />
+          <h2>Конференции по вашим публикациям</h2>
           <p>
-            Находите конференции, конкурсы и научные стажировки. Готовьте заявки
-            и планируйте поездки в одном месте.
+            Выберите помощника и найдите свой профиль по ФИО или ORCID. SciAtlas
+            загрузит открытые публикации и предложит темы для поиска.
           </p>
-          <div className="feature">
-            <Compass />
-            <div>
-              <b>Поиск с помощником</b>
-              <small>Выберите ChatGPT или локальную Qwen.</small>
-            </div>
-          </div>
-          <div className="feature">
-            <BookOpen />
-            <div>
-              <b>Ваши научные интересы</b>
-              <small>
-                Укажите темы сами или добавьте публикации в профиле.
-              </small>
-            </div>
-          </div>
         </div>
       )}
       {step === 1 && <Settings compact />}
-      {step === 2 && <Profile compact />}
-      {step === 3 && (
+      {step === 2 && (
         <>
-          <Lookup compact />
-          <div className="row flex-wrap">
-            {autoTags().map((t) => (
-              <span className="subject" key={t}>
-                {t}
-              </span>
-            ))}
-          </div>
-          <Tags
-            values={db.tags.current}
-            on={(current) => patch({ tags: { ...db.tags, current } })}
+          <Lookup
+            compact
+            onBusy={wait}
+            onDone={(_, part) => {
+              wait(false);
+              partial(!!part);
+              set(3);
+            }}
           />
+          <Collapsible>
+            <CollapsibleTrigger asChild>
+              <Button variant="ghost" size="sm">
+                Заполнить вручную <ChevronDown data-icon="inline-end" />
+              </Button>
+            </CollapsibleTrigger>
+            <CollapsibleContent>
+              <Profile compact />
+            </CollapsibleContent>
+          </Collapsible>
         </>
       )}
-      <div className="row pt-3">
-        <button className="textlink" onClick={close}>
-          Настроить позже
-        </button>
+      {step === 3 && (
+        <div className="setupReview stack">
+          {(db.profile.name || db.profile.latin || db.papers.length > 0) && (
+            <div className="profileSummary">
+              <b>{db.profile.name || db.profile.latin || db.profile.orcid}</b>
+              <small>
+                {db.profile.orcid && "ORCID " + db.profile.orcid + " · "}
+                Публикации · {db.papers.length}
+                {incomplete ? " · загружены частично" : ""}
+              </small>
+              {!!db.papers.length && (
+                <details>
+                  <summary>Посмотреть публикации</summary>
+                  <ol>
+                    {db.papers.map((title, i) => (
+                      <li key={i}>{title}</li>
+                    ))}
+                  </ol>
+                </details>
+              )}
+            </div>
+          )}
+          <div>
+            <h4>{autoTags().length ? "Темы по публикациям" : "Темы поиска"}</h4>
+            {!allTags().length && <small>Добавьте тему и нажмите Enter.</small>}
+            <Tags values={allTags()} on={review} />
+          </div>
+          <div>
+            <Countries values={countries} on={areas} />
+          </div>
+          <small>Период поиска · ближайшие 12 месяцев</small>
+        </div>
+      )}
+      <div className="row flex-wrap pt-3">
+        <Button variant="ghost" onClick={close}>
+          {step === 3 ? "Открыть SciAtlas" : "Настроить позже"}
+        </Button>
         <div className="grow" />
-        {step > 0 && <button onClick={() => set(step - 1)}>Назад</button>}
-        <button
-          className="primary"
-          onClick={() => {
-            if (step === 2)
-              document.getElementById("save-affiliation")?.click();
-            if (step === 3) close();
-            else set(step + 1);
-          }}
-        >
-          {["Начать", "Продолжить", "Далее", "Открыть SciAtlas"][step]}
-          <ArrowRight />
-        </button>
+        {step > 0 && (
+          <Button
+            variant="outline"
+            disabled={disabled}
+            onClick={() => set(step - 1)}
+          >
+            Назад
+          </Button>
+        )}
+        {step === 3 ? (
+          <Button
+            disabled={disabled || !allTags().length || !countries.length}
+            onClick={search}
+          >
+            <Search data-icon="inline-start" />
+            Найти конференции
+          </Button>
+        ) : (
+          <Button
+            disabled={disabled}
+            onClick={() => {
+              if (step === 2)
+                document.getElementById("save-affiliation")?.click();
+              set(step + 1);
+            }}
+          >
+            {["Начать", "Продолжить", "Далее"][step]}
+            <ArrowRight data-icon="inline-end" />
+          </Button>
+        )}
       </div>
     </Modal>
   );
@@ -528,6 +617,25 @@ function Page({ page }) {
 import { useUpdates } from "./Updates";
 function App() {
   const data = useDB();
+  const firstSearch = useRef(false);
+  const feeCurrencies = React.useMemo(
+    () =>
+      [
+        ...new Set(
+          data.entries.flatMap((x) =>
+            x.group === "events" && x.fees
+              ? parseFees(x.fees, x.countryCode)
+                  .filter((p) => p.code !== "RUB" && p.amount > 0)
+                  .map((p) => p.code)
+              : [],
+          ),
+        ),
+      ]
+        .sort()
+        .join(","),
+    [data.entries],
+  );
+  useRates(!!feeCurrencies, feeCurrencies);
   const updates = useUpdates(data.settings.updates);
   const hasUpdate = updates.next && !updates.next.missing;
   const [hiddenRelease, hideRelease] = useState("");
@@ -940,6 +1048,7 @@ function App() {
   return (
     <Context.Provider
       value={{
+        firstSearch,
         go,
         open,
         busy,
@@ -1053,6 +1162,10 @@ function App() {
             )}
           </SidebarContent>
           <SidebarFooter className="bottom">
+            <About
+              profileLabel={pages.profile[0]}
+              open={(url) => api.open(url)}
+            />
             <SidebarMenu>
               {nav("profile")}
               {nav("settings")}
@@ -1155,9 +1268,11 @@ function App() {
                 />
               ) : (
                 <>
-                  {page !== "home" && !kinds.includes(page as Kind) && (
-                    <h1 className="mb-5">{pages[page][0]}</h1>
-                  )}
+                  {page !== "home" &&
+                    page !== "trips" &&
+                    !kinds.includes(page as Kind) && (
+                      <h1 className="mb-5">{pages[page][0]}</h1>
+                    )}
                   <Page page={page} />
                 </>
               )}

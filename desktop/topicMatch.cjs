@@ -1,7 +1,7 @@
 const vocabulary = new Map([
   [
     "ГИС",
-    /\bGIS\b|(?:^|[^а-я])гис(?:$|[^а-я])|геоинформ|geoinform|геопространств|geospatial/iu,
+    /\bGIS\b|(?:^|[^а-я])гис(?:$|[^а-я])|геоинформ|geoinform|геопространств|geospatial|địa tin học|地理信息科学/iu,
   ],
   [
     "ДЗЗ",

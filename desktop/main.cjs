@@ -213,6 +213,7 @@ app.whenReady().then(() => {
           task.input.target,
           ctl.signal,
           report,
+          task.input.variant,
         );
         return { ok: true };
       }

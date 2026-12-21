@@ -24,8 +24,7 @@ async function status() {
   return {
     codex: !!c,
     login,
-    qwen: runtime.ready(),
-    partial: runtime.partial(),
+    ...runtime.qwenStatus(),
   };
 }
 function codex(prompt, signal, progress, web) {
