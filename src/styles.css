@@ -2180,6 +2180,21 @@ button[data-slot] {
   max-width: 100%;
   min-width: 0;
 }
+.entry .searchMeta .modeTag,
+.entry .searchMeta .rankTag {
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--blue);
+  flex: none;
+}
+.entry .searchMeta .rankTag {
+  color: var(--fg);
+}
+.entry .searchMeta:has(.modeTag, .rankTag) {
+  flex-wrap: wrap;
+  row-gap: 2px;
+  white-space: normal;
+}
 .eventFilters select {
   min-width: 0;
   flex: 1 1 auto;
@@ -2449,15 +2464,49 @@ nav .workspaceName svg {
   height: 18px;
 }
 
+main:has(> .updateLine) {
+  display: flex;
+  flex-direction: column;
+}
+main:has(> .updateLine) > header {
+  flex: none;
+}
+.updateLine + .scroll {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
 .updateLine {
-  margin-bottom: 18px;
-  border-block: 1px solid var(--rule);
-  padding: 5px 0;
+  flex: none;
+  background: color-mix(in srgb, var(--blue) 8%, var(--paper));
+  border-bottom: 1px solid var(--rule);
+  padding: 3px clamp(12px, 3vw, 32px);
   font-size: 13px;
 }
 .updateLine .row {
-  gap: 6px;
-  flex-wrap: wrap;
+  gap: 8px;
+}
+.updateLine .row > span {
+  min-width: 0;
+  line-height: 1.35;
+}
+.updateLine button {
+  flex: none;
+}
+@media (max-width: 520px) {
+  .updateLine .row > svg {
+    display: none;
+  }
+  .updateLine .row {
+    font-size: 12px;
+    gap: 4px;
+  }
+  .updateLine .textlink {
+    max-width: 106px;
+    white-space: normal;
+    line-height: 1.25;
+    font-size: 12px;
+  }
 }
 .updateLine .row > svg {
   color: var(--blue);

@@ -608,3 +608,31 @@ button[data-slot],
     padding-top: 12px;
   }
 }
+
+@media (max-width: 620px) {
+  .resultHeading .eventFilters {
+    display: grid;
+    grid-column: 1/-1;
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .resultHeading .eventFilters select.agencySelect {
+    width: 100%;
+    margin: 0;
+    max-width: 100%;
+    min-height: 32px;
+  }
+  .resultHeading:has(.eventViews) > .eventViews {
+    grid-column: 1;
+    min-width: 0;
+  }
+  .resultHeading:has(.eventViews) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .entry .searchMeta .modeTag,
+  .entry .searchMeta .rankTag {
+    display: inline-block;
+    margin-right: 6px;
+  }
+}

@@ -50,6 +50,8 @@ const fields = [
   "venue",
   "languages",
   "attendance",
+  "ccfRank",
+  "coreRank",
   "theme",
   "agency",
   "priorities",
@@ -65,7 +67,7 @@ const fields = [
   "status",
   "intake",
 ];
-function clean(data, allowed) {
+function clean(data, allowed, direct = false) {
   const entries = [];
   for (const item of Array.isArray(data.items) ? data.items : []) {
     if (!item || typeof item !== "object") continue;
@@ -75,6 +77,14 @@ function clean(data, allowed) {
         typeof item[k] === "string" ? item[k].trim().slice(0, 1300) : "",
       ]),
     );
+    if (
+      !direct ||
+      !Array.isArray(item.extraLinks) ||
+      !item.extraLinks.some((l) => l?.url === "https://ccfddl.com/")
+    ) {
+      delete row.coreRank;
+      delete row.ccfRank;
+    }
     row.source = url(row.source);
     row.apply = url(row.apply);
     if (
@@ -152,9 +162,13 @@ async function directStream(input, signal, items, unavailable, progress) {
       input,
       signal,
       (rows) => {
-        const batch = clean({
-          items: adapt({ items: rows }, input, { code: "RU" }),
-        });
+        const batch = clean(
+          {
+            items: adapt({ items: rows }, input, { code: "RU" }),
+          },
+          undefined,
+          true,
+        );
         send(batch);
         if (input.group !== "events") return;
         for (const x of batch) {
@@ -463,7 +477,7 @@ async function once(
         " Для событий проверяй первоисточники. Исключи Zhihu, TripAdvisor, форумы вопросов и ответов и туристические обзоры. Достаточно совпадения хотя бы с одной темой. Для финансирования отбирай по дате окончания приема (заполняй deadline), для мероприятий по дате начала. Включай архивные конкурсы, если их дедлайн попадает в явно запрошенный прошлый период. Не заполняй сроки предположениями. Регион для грантов включает федеральные программы, открытые этому региону."
       : "") +
     (mode === "search" && input.group === "events"
-      ? " Для каждого события сохрани title на исходном языке. В дополнительные поля translationRu и translationEn помести переводы заголовка на русский и английский, не меняй год и аббревиатуру. Укажи только город в city на русском и общепринятое сокращение учреждения в organizerShort. Не выдумывай аббревиатуру."
+      ? " Формат участия бери из условий. Различай очно, онлайн и заочно. Заочно означает публикацию без выступления. При обязательном докладе исключи заочно. Онлайн-регистрация не означает онлайн-доклад. Для каждого события сохрани title на исходном языке. В дополнительные поля translationRu и translationEn помести переводы заголовка на русский и английский, не меняй год и аббревиатуру. Укажи только город в city на русском и общепринятое сокращение учреждения в organizerShort. Не выдумывай аббревиатуру."
       : "") +
     (web ? " Используй веб-поиск. Указывай URL." : "") +
     (mode === "trip"

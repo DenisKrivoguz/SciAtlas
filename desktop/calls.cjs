@@ -56,10 +56,26 @@ function computer(json, input) {
     input.countries.map((c) => [names.of(c).toLowerCase(), c]),
   );
   for (const series of JSON.parse(json)) {
-    if (!series.description || !Array.isArray(series.confs)) continue;
+    if (
+      typeof series?.description !== "string" ||
+      !series.description ||
+      !Array.isArray(series.confs)
+    )
+      continue;
     for (const c of series.confs) {
-      if (!c.place || !c.link || !c.date) continue;
+      if (
+        !c?.place ||
+        !c.link ||
+        !c.date ||
+        typeof c.place !== "string" ||
+        typeof c.date !== "string"
+      )
+        continue;
+      const rank = series.rank || {};
+      const coreRank = /^(A\*|A|B|C)$/.test(rank.core) ? rank.core : "";
+      const ccfRank = /^[ABC]$/.test(rank.ccf) ? rank.ccf : "";
       const place = c.place
+        .replace(/\s*(?:\((?:hybrid|online|virtual)\)|and online)$/i, "")
         .replace(/\s*\/\s*online$/i, "")
         .split(",")
         .map((x) => x.trim());
@@ -93,13 +109,29 @@ function computer(json, input) {
       const title = series.description;
       const row = {
         title,
+        coreRank,
+        ccfRank,
+        attendance: /\(hybrid\)|(?:and|\/)\s*online$/i.test(c.place)
+          ? "Очно и онлайн"
+          : /\((online|virtual)\)/i.test(c.place)
+            ? "Онлайн"
+            : "",
         kind: kindOf(title) || "Конференция",
         countryCode,
         city: place[0] || "",
         sourceUrl: link.href,
         start,
         end,
-        evidence: [series.title, title, c.date, c.place].join(" · "),
+        evidence: [
+          series.title,
+          title,
+          c.date,
+          c.place,
+          series.sub === "AI" ? "Artificial intelligence" : "",
+          "Computer science",
+        ]
+          .filter(Boolean)
+          .join(" · "),
         extraLinks: [{ title: "CCF DDL", url: "https://ccfddl.com/" }],
       };
       // A series may have several rounds. Preserve all dated calls.
@@ -108,7 +140,9 @@ function computer(json, input) {
         /^20\d\d-\d\d-\d\d\b/.test(value) &&
         Number.isFinite(Date.parse(value.slice(0, 10))) &&
         value.slice(0, 10) <= start;
-      row.dates = (c.timeline || []).flatMap((t) =>
+      row.dates = (
+        Array.isArray(c.timeline) ? c.timeline.filter(Boolean) : []
+      ).flatMap((t) =>
         [
           ["Аннотация", t.abstract_deadline],
           ["Полная статья", t.deadline],
@@ -116,7 +150,15 @@ function computer(json, input) {
           .filter(([, v]) => valid(v))
           .map(([label, v]) => ({ label, date: v.slice(0, 10) })),
       );
-      if (relevant(row, input)) out.push(row);
+      if (
+        relevant(
+          row,
+          require("./participation.cjs").expanded(row, input)
+            ? { ...input, topics: [] }
+            : input,
+        )
+      )
+        out.push(row);
     }
   }
   return out;

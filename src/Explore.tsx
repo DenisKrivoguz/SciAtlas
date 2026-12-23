@@ -1,3 +1,4 @@
+import { ranked, supports } from "../desktop/participation.cjs";
 import { Carriers } from "./Carriers";
 import { conferenceCard, submissionDate, fitsSubmission } from "./submission";
 import { DropdownMenu } from "radix-ui";
@@ -44,6 +45,7 @@ import {
 import { displayTitle, titleSearch, eventNames } from "./eventText";
 import {
   eventCodes,
+  rankLabel,
   participation,
   Facts,
   agency,
@@ -193,8 +195,11 @@ export function Explore({ group }: { group: Kind }) {
       values.filter((x) => x.trim()).map((x) => [topicKey(x), x.trim()]),
     ).values(),
   ];
+  const [base, setBase] = useState("");
+  const [rank, setRank] = useState("");
   const criteria = {
     ...saved,
+    ...(group === "events" ? { ieee: base.startsWith("IEEE"), rank } : {}),
     ...dates,
     countries: saved.countries || ["RU"],
     scope: saved.scope || "Все уровни",
@@ -220,7 +225,6 @@ export function Explore({ group }: { group: Kind }) {
       },
     });
   const pickedRegions = criteria.region.split(/,\s*/).filter(Boolean);
-  const [base, setBase] = useState("");
   const [submission, setSubmission] = useState("active");
   const today = day();
   const [selectedAgency, chooseAgency] = useState("");
@@ -233,14 +237,6 @@ export function Explore({ group }: { group: Kind }) {
     if (view === "star") return x.star;
     if (view === "all" && group !== "events") return true;
     if (group === "events" && !eligible(x, criteria.audience)) return false;
-    if (group === "events" && view !== "all") {
-      const tier = affinity(
-        x,
-        criteria.topics,
-        (saved.focus || []).filter((t) => criteria.topics.includes(t)),
-      ).tier;
-      if (tier !== view) return false;
-    }
     if (!x.countryCode && group === "funds") return false;
     if (!x.countryCode) return !x.source;
     if (!criteria.countries.includes(x.countryCode)) return false;
@@ -261,6 +257,7 @@ export function Explore({ group }: { group: Kind }) {
           x.theme,
           x.place,
           x.terms,
+          eventCodes(x),
           (x as any).evidence,
         ]
           .join(" ")
@@ -277,13 +274,7 @@ export function Explore({ group }: { group: Kind }) {
         !x.languages?.toLowerCase().includes(criteria.language)
       )
         return false;
-      if (
-        criteria.participation &&
-        !x.attendance
-          ?.toLowerCase()
-          .split(/[^а-яё]+/i)
-          .includes(criteria.participation)
-      )
+      if (!supports(x.attendance, criteria.participation) || !ranked(x, rank))
         return false;
       if (
         criteria.cost &&
@@ -307,7 +298,7 @@ export function Explore({ group }: { group: Kind }) {
     return true;
   });
   const agencies = Array.from(new Set(entries.map(agency)));
-  const shown = entries
+  const filtered = entries
     .filter(
       (x) =>
         group !== "events" ||
@@ -329,6 +320,12 @@ export function Explore({ group }: { group: Kind }) {
         !agencies.includes(selectedAgency) ||
         agency(x) === selectedAgency,
     );
+  const byTopic =
+    group === "events" && (view === "related" || view === "matching");
+  const focus = (saved.focus || []).filter((t) => criteria.topics.includes(t));
+  const shown = byTopic
+    ? filtered.filter((x) => affinity(x, criteria.topics, focus).tier === view)
+    : filtered;
   shown.sort(
     (a, b) =>
       (group === "funds"
@@ -365,7 +362,6 @@ export function Explore({ group }: { group: Kind }) {
     if (view !== "all" && view !== "related") setView("matching");
     chooseAgency("");
     pick("");
-    setBase("");
 
     run(
       "search",
@@ -770,7 +766,6 @@ export function Explore({ group }: { group: Kind }) {
             onValueChange={(v) => {
               if (v) {
                 setView(v);
-                setBase("");
               }
             }}
           >
@@ -803,7 +798,7 @@ export function Explore({ group }: { group: Kind }) {
           </select>
         )}
         <Badge variant="secondary">{shown.length}</Badge>
-        {group === "events" && view !== "removed" && entries.length > 0 && (
+        {group === "events" && view !== "removed" && (
           <div className="eventFilters">
             <select
               aria-label="Срок подачи"
@@ -835,6 +830,29 @@ export function Explore({ group }: { group: Kind }) {
               ].map((n) => (
                 <option key={n}>{n}</option>
               ))}
+            </select>
+            <select
+              className="agencySelect"
+              aria-label="Рейтинг конференций"
+              value={rank}
+              onChange={(e) => setRank(e.target.value)}
+            >
+              <option value="">Рейтинг</option>
+              <option value="top">A* и A</option>
+              <option value="A*">CORE A*</option>
+              <option value="A">CORE A</option>
+              <option value="ccfA">CCF A</option>
+            </select>
+            <select
+              className="agencySelect"
+              aria-label="Участие в результатах"
+              value={criteria.participation || ""}
+              onChange={(e) => update("participation", e.target.value)}
+            >
+              <option value="">Участие</option>
+              <option value="заочно">Заочно</option>
+              <option value="очно">Очно</option>
+              <option value="онлайн">Онлайн</option>
             </select>
           </div>
         )}
@@ -902,15 +920,21 @@ export function Explore({ group }: { group: Kind }) {
           items={shown}
           dismissible={group === "events"}
           empty={
-            view === "removed"
-              ? "Нет удалённых конференций"
-              : entries.length
-                ? "По этим условиям совпадений нет"
-                : view === "star"
-                  ? "В избранном пока пусто"
-                  : stored.length
-                    ? "По этим условиям совпадений нет"
-                    : "Здесь появятся найденные объявления"
+            byTopic && filtered.length ? (
+              <button className="textlink" onClick={() => setView("all")}>
+                Показать все по этим фильтрам · {filtered.length}
+              </button>
+            ) : view === "removed" ? (
+              "Нет удалённых конференций"
+            ) : entries.length ? (
+              "По этим условиям совпадений нет"
+            ) : view === "star" ? (
+              "В избранном пока пусто"
+            ) : stored.length ? (
+              "По этим условиям совпадений нет"
+            ) : (
+              "Здесь появятся найденные объявления"
+            )
           }
         />
       )}
@@ -1032,6 +1056,14 @@ function EventMeta({ x }: { x: Entry }) {
             .join("\n")}
         >
           {location}
+        </span>
+      )}
+      {participation(x.attendance) && (
+        <span className="modeTag">{participation(x.attendance)}</span>
+      )}
+      {rankLabel(x) && (
+        <span className="rankTag" title="По данным CCF DDL">
+          {rankLabel(x)}
         </span>
       )}
       {brief && (
@@ -1432,8 +1464,13 @@ export function Detail({
   }, [tab, participate]);
   const [p, set] = useState<any>({
     role: "Докладчик",
-    format:
-      participation(x.attendance) === "Онлайн" ? "Дистанционное" : "Очное",
+    format: supports(x.attendance, "очно")
+      ? "Очное"
+      : supports(x.attendance, "онлайн")
+        ? "Онлайн"
+        : supports(x.attendance, "заочно")
+          ? "Заочное"
+          : "Очное",
     org: db.orgs.find((o) => o.id === db.primary)?.name || "",
     calendar: true,
     trip: false,
@@ -1596,7 +1633,7 @@ export function Detail({
                   />
                   <Field
                     label="Участие"
-                    options={["Очное", "Дистанционное"]}
+                    options={["Очное", "Онлайн", "Заочное"]}
                     value={p.format}
                     on={(format) => set({ ...p, format })}
                   />

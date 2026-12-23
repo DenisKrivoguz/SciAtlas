@@ -158,15 +158,12 @@ export const where = (x: Entry) =>
   [country(x), x.group === "events" ? city(x) : concise(x.city || x.place)]
     .filter(Boolean)
     .join(" · ");
-export function participation(s = "") {
-  if (/гибрид|смешан|hybrid/i.test(s)) return "Очно и онлайн";
-  const modes = [
-    /(?:^|[^а-я])очн|in.person/i.test(s) ? "Очно" : "",
-    /онлайн|дистанц|online|virtual/i.test(s) ? "Онлайн" : "",
-    /заочн/i.test(s) ? "Заочно" : "",
-  ].filter(Boolean);
-  return modes.length ? modes.join(" / ") : s.length < 25 ? s : "";
-}
+export { participation };
+import { display as participation } from "../desktop/participation.cjs";
+export const rankLabel = (x: Entry) =>
+  [x.coreRank && "CORE " + x.coreRank, x.ccfRank && "CCF " + x.ccfRank]
+    .filter(Boolean)
+    .join(" · ");
 function ieeeMention(x: Entry) {
   return (
     x.group === "events" &&
@@ -457,6 +454,18 @@ function EventFacts({ x }: { x: Entry }) {
         </div>
       )}
       <div className="eventSpecs">
+        {rankLabel(x) && (
+          <div>
+            <span>Рейтинг</span>
+            <div>
+              <strong>{rankLabel(x)}</strong>{" "}
+              <Hint
+                label="Источник рейтинга"
+                text="Рейтинг серии по данным CCF DDL"
+              />
+            </div>
+          </div>
+        )}
         {(format || x.languages) && (
           <div>
             <span>Участие</span>

@@ -81,6 +81,26 @@ function queries(job, input) {
   const term = local[code] || "scientific conference call for papers";
   return [
     ...new Set([
+      ...(code === "RU" || input.ieee
+        ? [
+            [year, "IEEE conference", country, "call for papers"].join(" "),
+            [
+              year,
+              "site:" + region,
+              '"IEEE Xplore"',
+              code === "RU" ? "конференция" : "conference",
+            ].join(" "),
+            ...(code === "RU"
+              ? [
+                  "site:ieeesiberia.org " + year + " IEEE conference",
+                  "site:etu.ru " + year + " IEEE Xplore",
+                ]
+              : []),
+            ...topics.map((t) =>
+              [year, "IEEE", country, "conference", t].join(" "),
+            ),
+          ]
+        : []),
       term + " " + year + " site:" + domain,
       ...(["KZ", "AM", "UZ", "KG", "BY", "TJ", "AZ", "TM"].includes(code)
         ? [

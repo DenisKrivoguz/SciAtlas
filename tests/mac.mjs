@@ -358,13 +358,13 @@ try {
   await app.evaluate(({ ipcMain }) => {
     ipcMain.removeHandler("checkUpdate");
     ipcMain.handle("checkUpdate", () => ({
-      version: "0.8.7",
+      version: "0.8.13",
       size: 128000000,
     }));
   });
   await btn("Настройки");
   await btn("Проверить обновления");
-  await p.getByRole("button", { name: /Скачать 0.8.7/ }).waitFor();
+  await p.getByRole("button", { name: /Скачать 0.8.13/ }).waitFor();
   await p.getByText("Проверять обновления при запуске").click();
   await snap("updates8");
   const about = p.getByRole("region", { name: "О приложении" });
@@ -448,6 +448,8 @@ try {
               paperDue: "2027-08-30",
               dates: [{ label: "Оплата", date: "2027-09-10" }],
               attendance: "Очно и онлайн",
+              coreRank: "A*",
+              ccfRank: "B",
               fees: "Слушатели · бесплатно\nДокладчики · 950 CNY\nСтуденты · 2 000 000 VND",
               city: "Казань",
               theme: "Климатология",
@@ -505,6 +507,30 @@ try {
     .filter({ hasText: "Научные чтения · тест" })
     .first();
   assert.match(await result.innerText(), /IEEE/);
+  const indexSelect = p.getByLabel("Индексация", { exact: true });
+  await indexSelect.selectOption("IEEE");
+  await p.getByRole("radio", { name: "Для меня" }).click();
+  assert.equal(await indexSelect.inputValue(), "IEEE");
+  await related.click();
+  const ranks = p.getByLabel("Рейтинг конференций");
+  await ranks.selectOption("ccfA");
+  assert.equal(await result.count(), 0);
+  await ranks.selectOption("A*");
+  await result.waitFor();
+  assert.match(await result.innerText(), /CORE A\*/);
+  const byMode = p.getByLabel("Участие в результатах");
+  await byMode.selectOption("заочно");
+  assert.equal(await result.count(), 0);
+  await byMode.selectOption("онлайн");
+  await result.waitFor();
+  assert.equal(await indexSelect.inputValue(), "IEEE");
+  await p.getByText(/Вышла новая версия/).waitFor();
+  await snap("ieee12");
+  await btn("Скрыть уведомление");
+  assert.equal(await p.locator(".updateLine").count(), 0);
+  await ranks.selectOption("");
+  await byMode.selectOption("");
+  await indexSelect.selectOption("");
   const fee = result.locator(".feeShort");
   await fee.filter({ hasText: /11\s400 ₽/ }).waitFor();
   assert.match(await fee.getAttribute("title"), /950 CNY/);

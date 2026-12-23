@@ -1,3 +1,4 @@
+import { expanded } from "../desktop/participation.cjs";
 import { eligible } from "../desktop/audience.cjs";
 import { publication } from "../desktop/publication.cjs";
 import { affinity, relevant } from "../desktop/topicMatch.cjs";
@@ -27,6 +28,8 @@ export type Entry = {
   group: Kind;
   countryCode?: string;
   attendance?: string;
+  coreRank?: string;
+  ccfRank?: string;
   city?: string;
   venue?: string;
   hostShort?: string;
@@ -176,7 +179,12 @@ export function addResults(
   const list = [...db.entries],
     ids = accumulated || new Set<string>();
   for (const x of items) {
-    if (group === "events" && !relevant(x, criteria?.topics)) continue;
+    if (
+      group === "events" &&
+      !relevant(x, criteria?.topics) &&
+      !expanded(x, criteria)
+    )
+      continue;
     const key = (y: any) =>
       y.title
         .normalize("NFKC")

@@ -161,11 +161,14 @@ function plan(input) {
             "sp_event_event_search[eventEndDate]": localDate(range.to),
           });
         const guide =
+          (input.ieee
+            ? "В приоритете мероприятия IEEE и условия размещения в IEEE Xplore. "
+            : "") +
           searchGroups(format, code).join(" ") +
           " " +
           (hints[code] || "") +
           (code === "RU"
-            ? " Проверь также профильные факультеты МГУ, СПбГУ и календари институтов РАН."
+            ? " Проверь IEEE Russia, IEEE Siberia, IEEE Russia North West, страницы ЛЭТИ и МЭИ и профильные факультеты МГУ, СПбГУ и календари институтов РАН."
             : "");
         jobs.push([
           country +
@@ -206,6 +209,13 @@ async function page(url, signal) {
     signal: AbortSignal.any([signal, AbortSignal.timeout(14000)]),
   });
   if (!r.ok) throw Error("Источник недоступен");
+  if (new URL(url).hostname === "smartindustrycon.ru" && r.arrayBuffer) {
+    const bytes = await r.arrayBuffer();
+    const raw = new TextDecoder().decode(bytes);
+    return (
+      raw.includes("�") ? new TextDecoder("windows-1251").decode(bytes) : raw
+    ).slice(0, 2000000);
+  }
   return (await r.text()).slice(0, 2000000);
 }
 function candidateURL(url, query = "") {
@@ -470,7 +480,8 @@ function eligible(row, job, input) {
   if (
     input.group === "events" &&
     input.topics?.length &&
-    !matchEventTopics(row, input.topics).length
+    !matchEventTopics(row, input.topics).length &&
+    !require("./participation.cjs").expanded(row, input)
   )
     return false;
   if (row.countryCode?.toUpperCase() !== job.code) return false;
@@ -791,7 +802,9 @@ async function supplements(input, signal, emit = () => {}, missed = []) {
       (r) =>
         r &&
         (!format || r.kind === format) &&
-        (!input.topics?.length || matchEventTopics(r, input.topics).length),
+        (!input.topics?.length ||
+          matchEventTopics(r, input.topics).length ||
+          require("./participation.cjs").expanded(r, input)),
     );
     if (batch.length) {
       acc.push(...batch);
@@ -799,6 +812,7 @@ async function supplements(input, signal, emit = () => {}, missed = []) {
     }
   };
   const seen = new Set();
+  const ieee = require("./ieee.cjs").scan(input, signal, page, accept, missed);
   const abroad = require("./international.cjs").international(
     input,
     signal,
@@ -870,7 +884,7 @@ async function supplements(input, signal, emit = () => {}, missed = []) {
         .catch(() => {});
     }
   });
-  await Promise.all([...workers, abroad, reviews, calls]);
+  await Promise.all([...workers, ieee, abroad, reviews, calls]);
   signal.throwIfAborted();
   return acc;
 }

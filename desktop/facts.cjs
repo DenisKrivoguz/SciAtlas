@@ -107,24 +107,7 @@ function facts(raw) {
     }
   }
   const price = unique(fees).slice(0, 6);
-  const attendance =
-    /очно[-– ](?:дистанционн|заочн)|смешанн[а-я]* формат|гибридн|hybrid|in.person and online/i.test(
-      s,
-    )
-      ? /заочн/i.test(s) && !/дистанци|online|онлайн/i.test(s)
-        ? "Очно и заочно"
-        : "Очно и онлайн"
-      : /очн(?:ой|ым|ых|ого).{0,30}заочн|заочн.{0,95}очны/i.test(s)
-        ? "Очно и заочно"
-        : /(?:онлайн|он-лайн|дистанционно)(?:[.,;]|$)|дистанционн(?:ый|ая|ом|ое|ой) (?:формат|участи|режим|форм)|в (?:режиме онлайн|онлайн[- ]формате)|online conference|virtual conference/i.test(
-              s,
-            )
-          ? "Онлайн"
-          : /только очн|в очном формате|очно[йе] (?:участие|форме)|in-person only/i.test(
-                s,
-              )
-            ? "Очно"
-            : "";
+  const attendance = require("./participation.cjs").attendance(s);
   const extra = submission(s);
   const range = s.match(
     /\b(\d{1,2})\s*[-–—]\s*(\d{1,2})\s+([a-z]+),?\s+(20\d\d)\b/i,
@@ -394,6 +377,10 @@ async function inspect(source, signal, html, existing = [], get = fetchPage) {
     result.dates = mergeDates(result.dates, found.dates);
     combine(result, found);
   }
+  const modes = require("./participation.cjs").attendance(
+    docs.map((d) => d.body).join(". "),
+  );
+  if (docs.length) result.attendance = modes;
   result.references = result.references.slice(0, 12);
   return { ...result, docs };
 }

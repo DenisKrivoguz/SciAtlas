@@ -33,7 +33,7 @@ function topicQueries(input, job, base) {
       [input.q, ...(input.topics || [])].map((t) => t?.trim()).filter(Boolean),
     ),
   ];
-  const year = input.from?.slice(0, 4);
+  const year = (job.from || input.from)?.slice(0, 4);
   const local = require("./topicMatch.cjs");
   const translated = topics.map((t) => local.nativeTopic(t, job.code) || t);
   const priority = [];

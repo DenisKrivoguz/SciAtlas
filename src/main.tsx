@@ -1330,6 +1330,35 @@ function App() {
               <Plus />
             </button>
           </header>
+
+          {page !== "settings" &&
+            hasUpdate &&
+            updates.next.version !== hiddenRelease && (
+              <div className="updateLine" role="status">
+                <div className="row">
+                  <Download />
+                  <span>
+                    Вышла новая версия <b>SciQuest {updates.next.version}</b>
+                  </span>
+                  <button
+                    className="textlink ml-auto"
+                    onClick={updates.download}
+                    disabled={!!updates.busy}
+                  >
+                    {updates.busy || "Скачать обновление"}
+                  </button>
+                  <button
+                    className="plain"
+                    title="Скрыть до следующего запуска"
+                    aria-label="Скрыть уведомление"
+                    onClick={() => hideRelease(updates.next.version)}
+                  >
+                    <X />
+                  </button>
+                </div>
+                {updates.message && <small>{updates.message}</small>}
+              </div>
+            )}
           <div className="scroll" key={find ? "filter" : page}>
             <div
               className={
@@ -1338,34 +1367,6 @@ function App() {
               }
             >
               {notices}
-              {page === "home" &&
-                !find &&
-                hasUpdate &&
-                updates.next.version !== hiddenRelease && (
-                  <div className="updateLine" role="status">
-                    <div className="row">
-                      <Download />
-                      <span>
-                        Доступна <b>SciQuest {updates.next.version}</b>
-                      </span>
-                      <button
-                        className="textlink ml-auto"
-                        onClick={updates.download}
-                        disabled={!!updates.busy}
-                      >
-                        {updates.busy || "Скачать"}
-                      </button>
-                      <button
-                        className="plain"
-                        aria-label="Скрыть уведомление"
-                        onClick={() => hideRelease(updates.next.version)}
-                      >
-                        <X />
-                      </button>
-                    </div>
-                    {updates.message && <small>{updates.message}</small>}
-                  </div>
-                )}
               {find ? (
                 <Rows
                   items={data.entries.filter((x) =>
