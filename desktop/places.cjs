@@ -8,6 +8,30 @@ const norm = (s) =>
     .replace(/[-_–\s]+/g, " ")
     .trim();
 const aliases = {
+  重庆: "чунцин",
+  重庆市: "чунцин",
+  "chong qing": "чунцин",
+  "чонг куинг": "чунцин",
+  чонгкинг: "чунцин",
+  чонгкин: "чунцин",
+  чонгцин: "чунцин",
+  "чун цин": "чунцин",
+  chungking: "чунцин",
+  成都市: "чэнду",
+  成都: "чэнду",
+  深圳: "шэньчжэнь",
+  深圳市: "шэньчжэнь",
+  昆明: "куньмин",
+  杭州: "ханчжоу",
+  武汉: "ухань",
+  哈尔滨: "харбин",
+  南京: "нанкин",
+  西安: "сиань",
+  "xi'an": "сиань",
+  xian: "сиань",
+  hangzhou: "ханчжоу",
+  北京市: "пекин",
+  上海市: "шанхай",
   广州: "гуанчжоу",
   广州市: "гуанчжоу",
   长沙: "чанша",
@@ -24,7 +48,7 @@ const aliases = {
 };
 const abroad = {
   10262: "armenia/erevan",
-  162: "kazakhstan/almaty",
+  22177: "kazakhstan/almaty",
   163: "kazakhstan/astana",
   157: "belarus/minsk",
   10335: "uzbekistan/tashkent",
@@ -46,18 +70,25 @@ function settlement(raw, query) {
   if (precise.length > 1)
     throw Error("Уточните регион города «" + query + "» через запятую");
   if (!precise.length) return [];
-  const [id, title, , slug] = precise[0];
+  const [id, title, region, slug] = precise[0];
   return [
     Number(id.slice(1)),
     /^[a-z0-9_-]+$/.test(slug) ? slug : "",
     title.toLowerCase(),
+    norm(
+      String(region || "")
+        .split(",")
+        .pop(),
+    ),
   ];
 }
 async function resolveCity(query, lookup, get) {
   const parts = String(query || "")
     .split(/[,·]/)
     .map((s) => s.trim().replace(/^г\.\s*/i, ""));
-  const first = aliases[norm(parts[0])] || parts[0];
+  const first = Object.hasOwn(aliases, norm(parts[0]))
+    ? aliases[norm(parts[0])]
+    : parts[0];
   const known = lookup(first);
   if (
     known[0] ||

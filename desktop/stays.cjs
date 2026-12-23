@@ -88,6 +88,11 @@ function stayEstimates(html, source, depart, back) {
 module.exports = { tripCity, stayEstimates };
 const { stayPage } = require("./stayBrowser.cjs");
 const regions = {
+  чунцин: ["china/chongqing", "chongqing"],
+  алматы: ["kazakhstan/almaty", "almaty"],
+  астана: ["kazakhstan/astana", "astana"],
+  ташкент: ["uzbekistan/tashkent", "tashkent"],
+  минск: ["belarus/minsk", "minsk"],
   чанша: ["china/changsha", "changsha"],
   гуанчжоу: ["china/guangzhou", "guangzhou"],
   пекин: ["china/beijing", "beijing"],
@@ -113,8 +118,51 @@ const regions = {
   ереван: ["armenia/yerevan", "yerevan", "luchshie-oteli-erevana"],
 };
 const ruDate = (d) => d.split("-").reverse().join(".");
+// Only build URLs from a resolved city slug and the country in its
+// geographic record. parsePage also checks the actual hotel path and dates.
+const countryPaths = {
+  китай: "china",
+  казахстан: "kazakhstan",
+  вьетнам: "vietnam",
+  индия: "india",
+  узбекистан: "uzbekistan",
+  армения: "armenia",
+  таиланд: "thailand",
+  беларусь: "belarus",
+  индонезия: "indonesia",
+  азербайджан: "azerbaijan",
+  киргизия: "kyrgyzstan",
+  турция: "turkey",
+  грузия: "georgia",
+  малайзия: "malaysia",
+  монголия: "mongolia",
+  япония: "japan",
+  сербия: "serbia",
+  туркменистан: "turkmenistan",
+  таджикистан: "tajikistan",
+};
+function cityRoutes([id, slug, name, country]) {
+  if (Object.hasOwn(regions, name)) return regions[name];
+  if (!id || !slug || !/^[a-z0-9][a-z0-9_-]*$/.test(slug)) return;
+  const path = Object.hasOwn(countryPaths, country)
+    ? countryPaths[country]
+    : "";
+  const normalized =
+    name === "ханчжоу"
+      ? "hangzhou"
+      : name === "сиань"
+        ? "xian"
+        : slug.replaceAll("_", "-");
+  if (path) return [path + "/" + normalized, normalized];
+  if (
+    !country ||
+    country === "россия" ||
+    /область|край|республика|округ/.test(country)
+  )
+    return ["russia/" + normalized, normalized];
+}
 function sources(end, depart, back) {
-  const r = regions[end[2]];
+  const r = cityRoutes(end);
   if (!r) return [];
   const [island, ya, oz] = r;
   return [
@@ -170,7 +218,11 @@ function parsePage(source, items, depart, back) {
       if (!estimate) {
         const count = terms?.match(/(\d+)\s*(?:ноч|night)/i);
         if (
-          Number(count?.[1]) !== nights ||
+          (count
+            ? Number(count[1])
+            : /^(?:for (?:a )?night\b|за ночь(?:\s|$))/i.test(terms)
+              ? 1
+              : 0) !== nights ||
           !dest.pathname.startsWith(site.pathname + "mid") ||
           dest.searchParams.get("dates") !==
             ruDate(depart) + "-" + ruDate(back) ||

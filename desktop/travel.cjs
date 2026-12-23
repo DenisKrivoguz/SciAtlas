@@ -28,6 +28,7 @@ const { resolveCity, distance, abroad } = require("./places.cjs");
 const { connection, flightPrice } = require("./connections.cjs");
 const { tripCity, stayEstimates, liveStays } = require("./stays.cjs");
 const cities = {
+  чунцин: [22319, "chongqing"],
   гуанчжоу: [21431, "guangzhou"],
   чанша: [20895, "changsha"],
   пекин: [10590, "beijing"],
@@ -482,25 +483,27 @@ async function findDay(input, signal, outboundOnly) {
   }
   const slug = abroad[end[0]] || cities[end[2]]?.[1] || end[1];
   const stayPage = tripCity(end);
-  if (input.hotel && depart >= today && depart < back) {
-    tasks.push(liveStays(end, depart, back, check));
+  const checkIn = input.checkIn || depart;
+  const night = input.hotel && end[0] && checkIn >= today && checkIn < back;
+  if (night) {
+    tasks.push(liveStays(end, checkIn, back, check));
   }
-  if (input.hotel && stayPage && depart >= today && depart < back) {
+  if (night && stayPage) {
     tasks.push(
-      get(stayPage).then((h) => stayEstimates(h, stayPage, depart, back)),
+      get(stayPage).then((h) => stayEstimates(h, stayPage, checkIn, back)),
     );
-  } else if (input.hotel && slug && depart >= today && depart < back) {
+  } else if (night && slug) {
     const url =
       "https://101hotels.com/" +
       (slug.includes("/") ? "" : "main/cities/") +
       slug +
       "?in=" +
-      ru(depart) +
+      ru(checkIn) +
       "&out=" +
       ru(back) +
       "&adults=1&children=";
     tasks.push(
-      get(url).then((h) => hotels(h, depart, back, slug, input.location)),
+      get(url).then((h) => hotels(h, checkIn, back, slug, input.location)),
     );
   }
   if (!tasks.length) {
@@ -544,7 +547,12 @@ function offers(data, input, allowed) {
       !o ||
       !o.title ||
       !["out", "back", "hotel"].includes(o.leg) ||
-      o.date !== (o.leg === "back" ? input.back : input.depart)
+      o.date !==
+        (o.leg === "back"
+          ? input.back
+          : o.leg === "hotel"
+            ? input.checkIn || input.depart
+            : input.depart)
     )
       continue;
     if (
@@ -552,7 +560,7 @@ function offers(data, input, allowed) {
         ? !input.hotel ||
           o.category !== "Отель" ||
           o.back !== input.back ||
-          input.back <= input.depart
+          input.back <= (input.checkIn || input.depart)
         : !(
             (input.train && o.category === "Поезд") ||
             (input.plane && o.category === "Самолёт")

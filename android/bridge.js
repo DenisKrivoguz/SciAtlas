@@ -52,6 +52,8 @@ window.atlas = {
       throw Error("Проверьте свободное место");
   },
   open: external,
+  shareEvent: (text) => invoke("shareEvent", { text }),
+  copyEvent: (text) => invoke("copyEvent", { text }),
   mail: ({ email, subject, body }) => {
     if (/^[\w.+-]+@[\w.-]+\.[a-z]+$/i.test(email))
       Sci.external(

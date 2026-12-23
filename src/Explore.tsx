@@ -1,5 +1,5 @@
 import { Carriers } from "./Carriers";
-import { submissionDate, fitsSubmission } from "./submission";
+import { conferenceCard, submissionDate, fitsSubmission } from "./submission";
 import { DropdownMenu } from "radix-ui";
 import { Ellipsis, Clock3 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -23,6 +23,8 @@ import { inRub } from "../desktop/exchange.cjs";
 import { point } from "../desktop/places.cjs";
 import {
   params,
+  matchingPlan,
+  checkInDate,
   updatePlan,
   nextCheck,
   cabins,
@@ -71,6 +73,7 @@ import {
   id,
 } from "./model";
 import { Field, Link, Modal, Tags, Empty, useUI, Reply } from "./ui";
+import { eligible, isStudent, audienceOf } from "../desktop/audience.cjs";
 import { roles } from "./Personal";
 import {
   Search,
@@ -89,6 +92,9 @@ import {
   ChevronDown,
   X,
   ClipboardList,
+  Share,
+  Copy,
+  Link2,
   ExternalLink,
 } from "lucide-react";
 const formats = {
@@ -226,6 +232,7 @@ export function Explore({ group }: { group: Kind }) {
     if (x.dismissed) return false;
     if (view === "star") return x.star;
     if (view === "all" && group !== "events") return true;
+    if (group === "events" && !eligible(x, criteria.audience)) return false;
     if (group === "events" && view !== "all") {
       const tier = affinity(
         x,
@@ -370,9 +377,7 @@ export function Explore({ group }: { group: Kind }) {
           ? {
               студенческиеПрограммы:
                 criteria.type === "Студенческие конкурсы" ||
-                ["Студент", "Бакалавр", "Магистрант"].includes(
-                  criteria.audience,
-                )
+                isStudent(criteria.audience)
                   ? "Искать доступные студентам программы"
                   : "Исключить программы исключительно для студентов",
             }
@@ -496,9 +501,17 @@ export function Explore({ group }: { group: Kind }) {
             />
             <Field
               label="Участник"
-              options={[["", "Любой статус"], ...roles]}
-              value={criteria.audience}
-              on={(v) => update("audience", v)}
+              options={[
+                [
+                  "profile",
+                  "Мой профиль" +
+                    (db.profile.status ? " · " + db.profile.status : ""),
+                ],
+                ["", "Любой статус"],
+                ...roles,
+              ]}
+              value={saved.audience ?? "profile"}
+              on={(v) => update("audience", v === "profile" ? undefined : v)}
             />
             <Field
               label="Период"
@@ -1008,6 +1021,9 @@ function EventMeta({ x }: { x: Entry }) {
   const location = where(x);
   return (
     <small className="searchMeta">
+      {audienceOf(x).length > 0 && (
+        <span className="audienceLabel">{audienceOf(x).join(" · ")}</span>
+      )}
       {location && (
         <span
           className="venueShort"
@@ -1203,6 +1219,99 @@ export function Manual({ close }: any) {
     </Modal>
   );
 }
+function ShareConference({ item }: { item: Entry }) {
+  const { text, link } = conferenceCard(item, displayTitle(item));
+  const id = React.useId(),
+    panel = React.useRef<HTMLDivElement>(null),
+    button = React.useRef<HTMLButtonElement>(null);
+  const [note, setNote] = useState("");
+  const native = ["darwin", "android"].includes(api.platform);
+  React.useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if (
+        e.repeat ||
+        !e.shiftKey ||
+        !(e.metaKey || e.ctrlKey) ||
+        e.code !== "KeyS"
+      )
+        return;
+      e.preventDefault();
+      button.current?.click();
+    }
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
+  async function act(copy: string | null) {
+    try {
+      if (copy === null) {
+        await api.shareEvent(text);
+        return;
+      }
+      await api.copyEvent(copy);
+      setNote(copy === link ? "Ссылка скопирована" : "Карточка скопирована");
+    } catch {
+      setNote("Не удалось передать. Выделите текст и скопируйте вручную.");
+    }
+  }
+  return (
+    <>
+      <button
+        className="plain shareEvent"
+        ref={button}
+        aria-label="Поделиться конференцией"
+        title={
+          "Поделиться конференцией · " +
+          (api.platform === "darwin" ? "⌘⇧S" : "Ctrl+Shift+S")
+        }
+        popoverTarget={id}
+        onClick={() => setNote("")}
+      >
+        <Share />
+      </button>
+      <div popover="auto" id={id} ref={panel} className="shareCard">
+        <div className="row">
+          <strong className="grow">Поделиться конференцией</strong>
+          <button
+            className="plain"
+            aria-label="Закрыть карточку отправки"
+            onClick={() => panel.current?.hidePopover()}
+          >
+            <X />
+          </button>
+        </div>
+        <div
+          className="shareText"
+          draggable
+          onDragStart={(e) => e.dataTransfer.setData("text/plain", text)}
+        >
+          {text}
+        </div>
+        <div className="row flex-wrap">
+          {native && (
+            <button className="primary" onClick={() => act(null)}>
+              <Share />
+              Отправить…
+            </button>
+          )}
+          <button onClick={() => act(text)}>
+            <Copy />
+            Копировать
+          </button>
+          {link && (
+            <button
+              title="Скопировать ссылку"
+              aria-label="Скопировать ссылку"
+              onClick={() => act(link)}
+            >
+              <Link2 />
+            </button>
+          )}
+        </div>
+        {note && <small role="status">{note}</small>}
+      </div>
+    </>
+  );
+}
 export function Detail({
   item: x,
   close,
@@ -1366,6 +1475,7 @@ export function Detail({
   return (
     <Modal
       title={x.group === "events" ? shortTitle(displayTitle(x)) : x.title}
+      action={event && <ShareConference item={x} />}
       close={close}
       wide
     >
@@ -1966,10 +2076,64 @@ function TripEditor({
   const { busy, run, toast, routes, queuedTrip, open } = useUI(),
     t = x.trip;
   const loading = routes.includes(x.id);
-  const setT = (k, v) => change(x.id, { trip: { ...t, [k]: v } });
+  const setT = (k, v) =>
+    change(x.id, {
+      trip: {
+        ...t,
+        ...(k === "depart" || k === "back" ? { checkIn: undefined } : {}),
+        [k]: v,
+      },
+    });
   const fields = params(t),
     key = JSON.stringify(fields);
-  const plan = t.plan?.version === 2 && t.plan.key === key ? t.plan : null;
+  const plan = matchingPlan(t.plan, key);
+  const checkIn = checkInDate(t);
+  const nights = (Date.parse(t.back) - Date.parse(checkIn)) / 86400000;
+  const validStay = fields.hotel && nights > 0 && checkIn >= day();
+  const [checkingStays, setCheckingStays] = useState(false);
+  async function findStays() {
+    if (!validStay || checkingStays || loading || !fields.to?.trim()) return;
+    setCheckingStays(true);
+    try {
+      const rows = await api.refreshTrip({
+        to: fields.to,
+        from: "",
+        hotel: true,
+        train: false,
+        plane: false,
+        depart: checkIn,
+        back: t.back,
+        location: t.location,
+      });
+      const latest = db.entries.find((y) => y.id === x.id)?.trip;
+      if (!latest || JSON.stringify(params(latest)) !== key) return;
+      const previous = matchingPlan(latest.plan, key);
+      const stayPlan = updatePlan(
+        previous
+          ? {
+              ...previous,
+              options: previous.options.filter((o) => o.leg === "hotel"),
+            }
+          : null,
+        key,
+        rows.filter((o) => o.leg === "hotel"),
+      );
+      const next = {
+        ...stayPlan,
+        checked: previous?.checked,
+        stayChecked: stayPlan.checked,
+        options: [
+          ...(previous?.options || []).filter((o) => o.leg !== "hotel"),
+          ...stayPlan.options,
+        ],
+      };
+      change(x.id, { trip: { ...latest, plan: next } });
+    } catch {
+      toast("Не удалось обновить отели. Проверьте город и подключение.");
+    } finally {
+      setCheckingStays(false);
+    }
+  }
   const filterId = React.useId(),
     filters = React.useRef<HTMLDivElement>(null),
     toggle = React.useRef<HTMLButtonElement>(null);
@@ -2018,11 +2182,15 @@ function TripEditor({
   }, []);
   const legs = [
     ...(fields.train || fields.plane ? ["out", "back"] : []),
-    ...(fields.hotel && t.back > t.depart ? ["hotel"] : []),
+    ...(validStay ? ["hotel"] : []),
   ];
   const [active, pick] = useState("out"),
     [review, setReview] = useState(false);
-  const leg = legs.includes(active) ? active : legs[0];
+  const tabs = fields.hotel && !validStay ? [...legs, "hotel"] : legs;
+  const leg = tabs.includes(active) ? active : tabs[0];
+  const stayChecked =
+    !plan?.stayPending && validStay && (plan?.stayChecked || plan?.checked);
+  const checkedAt = leg === "hotel" ? stayChecked : plan?.checked;
   const [modes, chooseMode] = useState<Record<string, string>>({});
   const [pickedDate, setPickedDate] = useState("");
   const earlier = (o) =>
@@ -2090,7 +2258,7 @@ function TripEditor({
     return () => cancelAnimationFrame(id);
   }, []);
   function search(assistant = false) {
-    if (loading) return;
+    if (loading || checkingStays) return;
     if (invalid || expired) {
       if (!filters.current?.matches(":popover-open"))
         filters.current?.showPopover();
@@ -2109,7 +2277,7 @@ function TripEditor({
       (r) => {
         const latest = db.entries.find((y) => y.id === x.id)?.trip;
         if (!latest || JSON.stringify(params(latest)) !== key) return;
-        const old = latest.plan?.key === key ? latest.plan : null;
+        const old = matchingPlan(latest.plan, key);
         const rows = r.options || [];
         if (!assistant) setPickedDate("");
         if (!rows.length && old?.options.length && !assistant) {
@@ -2134,7 +2302,7 @@ function TripEditor({
               ? "Предложений с ценой · " + rows.length
               : "Дополнительных тарифов на эти даты нет",
           );
-        if (rows.length && !old) pick(rows[0].leg);
+        if (rows.length && !old && leg !== "hotel") pick(rows[0].leg);
       },
       x.id,
     );
@@ -2210,6 +2378,15 @@ function TripEditor({
             />
           ))}
         </div>
+        {fields.hotel && !validStay && (
+          <Field
+            type="date"
+            label="Заезд в отель"
+            min={day()}
+            value={checkIn}
+            on={(v) => setT("checkIn", v || undefined)}
+          />
+        )}
         {fields.hotel && (
           <Field
             label="Координаты площадки для поиска рядом"
@@ -2411,7 +2588,7 @@ function TripEditor({
         ) : (
           <button
             className="primary"
-            disabled={loading}
+            disabled={loading || checkingStays}
             onClick={() => search()}
             aria-label={
               plan && !loading && !invalid
@@ -2458,30 +2635,63 @@ function TripEditor({
           сверху.
         </small>
       )}
-      {plan && (!expired || !!plan.options?.length) && (
+      {((!expired && (plan || fields.hotel)) || !!plan?.options?.length) && (
         <div className="tripOffers">
           <div className="row flex-wrap">
             <div className="segments">
-              {legs.map((l) => (
+              {tabs.map((l) => (
                 <button
                   className={leg === l ? "on" : ""}
                   key={l}
                   onClick={() => pick(l)}
                 >
-                  {legName[l]} · {listed.filter((o) => o.leg === l).length}
+                  {legName[l]}
+                  {(l === "hotel" ? stayChecked : plan?.checked)
+                    ? " · " + listed.filter((o) => o.leg === l).length
+                    : ""}
                 </button>
               ))}
             </div>
-            <small className="ml-auto">
-              Проверено{" "}
-              {new Date(plan.checked).toLocaleString("ru-RU", {
-                day: "numeric",
-                month: "short",
-                hour: "2-digit",
-                minute: "2-digit",
-              })}
-            </small>
+            {checkedAt && (
+              <small className="ml-auto">
+                Проверено{" "}
+                {new Date(checkedAt).toLocaleString("ru-RU", {
+                  day: "numeric",
+                  month: "short",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
+              </small>
+            )}
           </div>
+          {leg === "hotel" && !expired && (
+            <div className="row flex-wrap stayDates">
+              <Field
+                label="Заезд"
+                min={day()}
+                type="date"
+                value={checkIn}
+                on={(v) => setT("checkIn", v || undefined)}
+              />
+              <div className="grow">
+                <small>Выезд из отеля</small>
+                <div>{pretty(t.back) || "Дата возвращения"}</div>
+              </div>
+              <button
+                disabled={
+                  !validStay || !fields.to?.trim() || loading || checkingStays
+                }
+                onClick={findStays}
+              >
+                <Hotel />
+                {checkingStays
+                  ? "Ищу отели…"
+                  : stays.length
+                    ? "Обновить отели"
+                    : "Найти отели"}
+              </button>
+            </div>
+          )}
           {foreign && (
             <small className="exchangeDate">
               {options.some((o) => o.original) && (
@@ -2640,10 +2850,10 @@ function TripEditor({
                   })}
                   {fields.hotel &&
                     outbound?.arrival &&
-                    outbound.arrival.slice(0, 10) !== t.depart && (
+                    outbound.arrival.slice(0, 10) !== checkIn && (
                       <p>
                         Прибытие {pretty(outbound.arrival.slice(0, 10))}, заезд{" "}
-                        {pretty(t.depart)}. Проверьте ночи в отеле.
+                        {pretty(checkIn)}. Проверьте ночи в отеле.
                       </p>
                     )}
                   <div className="row flex-wrap">
@@ -2686,10 +2896,10 @@ function TripEditor({
           )}
           {leg === "hotel" &&
             outbound?.arrival &&
-            outbound.arrival.slice(0, 10) !== t.depart && (
+            outbound.arrival.slice(0, 10) !== checkIn && (
               <small className="stayNotice">
                 Прибытие {pretty(outbound.arrival.slice(0, 10))}, заезд{" "}
-                {pretty(t.depart)}.
+                {pretty(checkIn)}.
               </small>
             )}
           {fields.bag &&
@@ -2703,17 +2913,24 @@ function TripEditor({
                 В расписании нет данных о багаже. Уточните тариф у перевозчика.
               </small>
             )}
-          {!listed.some((o) => o.leg === leg) && (
-            <p className="muted">
-              {classes.length && leg !== "hotel"
-                ? "Нет тарифов для выбранных вагонов. Измените фильтры или обновите цены."
-                : leg === "hotel"
-                  ? "Не удалось получить варианты проживания. Попробуйте обновить цены."
-                  : fields.direct
-                    ? "Прямые рейсы и поезда не найдены. Проверьте варианты с пересадками."
-                    : "На выбранные даты не нашлось подходящих маршрутов. Попробуйте поменять дату выезда."}
-            </p>
-          )}
+          {!checkingStays &&
+            !loading &&
+            (leg === "hotel"
+              ? !validStay || (checkedAt && !plan?.stayPending)
+              : checkedAt) &&
+            !listed.some((o) => o.leg === leg) && (
+              <p className="muted">
+                {classes.length && leg !== "hotel"
+                  ? "Нет тарифов для выбранных вагонов. Измените фильтры или обновите цены."
+                  : leg === "hotel"
+                    ? !validStay
+                      ? "Выберите заезд до даты возвращения или измените возвращение в фильтрах."
+                      : "Отели на эти даты не найдены. Проверьте город и дату заезда."
+                    : fields.direct
+                      ? "Прямые рейсы и поезда не найдены. Проверьте варианты с пересадками."
+                      : "На выбранные даты не нашлось подходящих маршрутов. Попробуйте поменять дату выезда."}
+              </p>
+            )}
           {leg === "out" && early && (
             <div className="outDates" role="group" aria-label="Дата выезда">
               <button
@@ -2734,7 +2951,7 @@ function TripEditor({
               )}
             </div>
           )}
-          {!!categories.length && (
+          {!!categories.length && (leg !== "hotel" || services.length > 1) && (
             <div
               className="routeModes"
               role="group"
@@ -2793,12 +3010,8 @@ function TripEditor({
                       </button>
                     );
                   })}
-              {!(leg === "out" && early) && (
-                <small>
-                  {leg === "hotel"
-                    ? tripDates(t)
-                    : pretty(leg === "out" ? t.depart : t.back)}
-                </small>
+              {leg !== "hotel" && !(leg === "out" && early) && (
+                <small>{pretty(leg === "out" ? t.depart : t.back)}</small>
               )}
             </div>
           )}
@@ -3099,7 +3312,7 @@ export function Trips() {
                     {tripDates({
                       ...t,
                       depart:
-                        (t.plan?.key === JSON.stringify(params(t)) &&
+                        (matchingPlan(t.plan, JSON.stringify(params(t))) &&
                           t.plan.options?.find(
                             (o) =>
                               o.leg === "out" && t.plan.selected?.out === o.id,

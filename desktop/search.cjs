@@ -95,7 +95,7 @@ const groups = {
     ],
   ],
 };
-const student = ["Бакалавр", "Магистрант", "Студент"];
+const { isStudent } = require("./audience.cjs");
 function plan(input) {
   const countries = [
     ...new Set(input.countries?.length ? input.countries : ["RU"]),
@@ -109,8 +109,7 @@ function plan(input) {
     const country = labels.of(code);
     const selected =
       input.group === "funds" &&
-      (input.type === "Студенческие конкурсы" ||
-        student.includes(input.audience));
+      (input.type === "Студенческие конкурсы" || isStudent(input.audience));
     const international = {
       funds:
         "Национальные фонды исследований, университетские гранты и программы сотрудничества",
@@ -485,7 +484,7 @@ function eligible(row, job, input) {
   if (
     !fitsResearchAudience({
       ...row,
-      studentSearch: student.includes(input.audience),
+      studentSearch: isStudent(input.audience),
     }) ||
     /школьных СМИ|для учащихся школ|iterno/i.test(row.title)
   )
@@ -493,7 +492,7 @@ function eligible(row, job, input) {
   if (
     input.group === "funds" &&
     input.audience &&
-    !student.includes(input.audience) &&
+    !isStudent(input.audience) &&
     input.type !== "Студенческие конкурсы" &&
     /студенческий стартап|твой ход|только для студентов/i.test(
       row.title + " " + row.terms,

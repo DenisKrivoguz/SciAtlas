@@ -49,7 +49,19 @@ export function mixedRoute(t) {
     (t.mixed ?? (!!t.via || rostov(t.from) || rostov(t.to)))
   );
 }
+export function checkInDate(t) {
+  if (t.checkIn) return t.checkIn;
+  if (
+    !t.fixedDeparture &&
+    t.depart === t.back &&
+    Number.isFinite(Date.parse(t.depart))
+  ) {
+    return new Date(Date.parse(t.depart) - 86400000).toISOString().slice(0, 10);
+  }
+  return t.depart;
+}
 export function params(t) {
+  const checkIn = checkInDate(t);
   const f = {
     from: t.from,
     to: t.to,
@@ -58,6 +70,9 @@ export function params(t) {
     plane: t.plane !== false,
     train: t.train !== false,
     hotel: t.hotel !== false,
+    ...(t.hotel !== false && checkIn && checkIn !== t.depart
+      ? { checkIn }
+      : {}),
     direct: !!t.direct,
     bag: !!t.bag,
     ...(t.fixedDeparture ? { fixedDeparture: true } : {}),
@@ -146,4 +161,26 @@ export function updatePlan(old, key, rows, assistant = false) {
     done: old?.done || {},
     ai: assistant ? { count: rows.length, checked: now } : old?.ai,
   };
+}
+
+// A changed check-in date invalidates accommodation only. An existing
+// same-day plan from 0.8.9 has no checkIn key and can still supply tickets.
+export function matchingPlan(plan, key) {
+  if (plan?.version !== 2) return null;
+  if (plan.key === key) return plan;
+  try {
+    const { checkIn: prev, ...before } = JSON.parse(plan.key),
+      { checkIn: next, ...after } = JSON.parse(key);
+    if (JSON.stringify(before) !== JSON.stringify(after)) return null;
+    const { hotel, ...selected } = plan.selected || {};
+    return {
+      ...plan,
+      key,
+      selected,
+      options: plan.options.filter((o) => o.leg !== "hotel"),
+      stayPending: true,
+    };
+  } catch {
+    return null;
+  }
 }

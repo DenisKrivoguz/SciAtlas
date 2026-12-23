@@ -1,3 +1,4 @@
+import { expandedTitle } from "../desktop/audience.cjs";
 import type { Entry } from "./model";
 type Pair = [string, string];
 const areas: Record<string, Pair> = {
@@ -86,7 +87,7 @@ export function eventNames(x: Entry) {
     x.titleEn ||
     pair?.[1] ||
     (/^[\p{Script=Latin}\p{N}\p{P}\p{Z}&+]+$/u.test(original) ? original : "");
-  return { original, ru, en, title: ru || en || original };
+  return { original, ru, en, title: expandedTitle(ru || en || original) };
 }
 export const displayTitle = (x: Entry) =>
   x.group === "events" ? eventNames(x).title : x.title;

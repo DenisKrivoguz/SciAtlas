@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { api, db, patch, mergeTitles, fail, allTags } from "./model";
+import { api, db, patch, mergeWorks, fail, allTags } from "./model";
 import { Field, Link, useUI } from "./ui";
 import { Search, RefreshCw, X, ArrowRight } from "lucide-react";
 const cols = ["Работы", "Цитирования", "h-индекс", "i10-индекс"];
@@ -120,6 +120,7 @@ function Graph({ years }) {
   );
 }
 export function Lookup({
+  hideRefresh = false,
   peer = false,
   compact = false,
   onDone = () => {},
@@ -160,7 +161,7 @@ export function Lookup({
     }
   }
   const directId =
-    compact &&
+    !peer &&
     /^(?:https?:\/\/(?:www\.)?orcid\.org\/)?\d{4}-\d{4}-\d{4}-\d{3}[\dX]\/?$/i.test(
       q.trim(),
     );
@@ -168,17 +169,25 @@ export function Lookup({
     if (directId) return connect("orcidProfile", q.trim());
     action(async () => {
       show([]);
-      const result = await api.profile({ mode: "find", value: q });
+      const result = (await api.profile({ mode: "find", value: q })).filter(
+        (x) => !peer || x.source !== "ORCID",
+      );
       if (!result.length)
         warn("Нет совпадений. Попробуйте имя латиницей или ORCID.");
       show(result);
-    }, "Ищу в OpenAlex…");
+    }, "Ищу автора…");
   }
   function connect(mode, value) {
     action(async () => {
-      const { stats, papers, partial } = await api.profile({ mode, value });
+      const { stats, papers, partial, records, linked } = await api.profile({
+        mode,
+        value,
+      });
       if (!mounted.current) return;
-      const merged = mergeTitles(papers),
+      const combined = mergeWorks(
+          records || papers.map((title) => ({ title, source: stats.source })),
+        ),
+        merged = combined.papers,
         n = merged.length - db.papers.length;
       const profile: Record<string, string> = {
         ...db.profile,
@@ -191,6 +200,8 @@ export function Lookup({
                   : "https://scholar.google.com/citations?user=" + stats.id,
             }),
       };
+      for (const key of ["eLIBRARY", "Google Scholar", "OpenAlex"])
+        if (!profile[key] && linked?.[key]) profile[key] = linked[key];
       if (!profile.orcid && stats.orcid) profile.orcid = stats.orcid;
       if (!profile.latin && /^[a-z]/i.test(stats.name))
         profile.latin = stats.name;
@@ -201,7 +212,7 @@ export function Lookup({
           ? {}
           : { metrics: { ...db.metrics, [stats.source]: stats } }),
         profile,
-        papers: merged,
+        ...combined,
         suggestions: [],
       });
       show([]);
@@ -246,16 +257,31 @@ export function Lookup({
           {found.map((v) => (
             <div key={v.id} className="row author">
               <div className="grow">
-                <b>{v.name}</b> · {fmt(v.count)} работ{" "}
+                <b>{v.name}</b> ·{" "}
+                {v.source === "ORCID" ? "ORCID" : fmt(v.count) + " работ"}{" "}
                 <small>
-                  {[v.org, v.orcid, v.id].filter(Boolean).join(" · ")}
+                  {[v.org, v.orcid, v.source === "ORCID" ? "" : v.id]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </small>
               </div>
-              <Link url={"https://openalex.org/" + v.id}>Профиль</Link>
+              <Link
+                url={
+                  (v.source === "ORCID"
+                    ? "https://orcid.org/"
+                    : "https://openalex.org/") + v.id
+                }
+              >
+                Профиль
+              </Link>
               <button
                 disabled={!!busy || (peer && v.id === db.metrics?.OpenAlex?.id)}
                 onClick={() => {
-                  if (!peer) return connect("works", v.id);
+                  if (!peer)
+                    return connect(
+                      v.source === "ORCID" ? "orcidProfile" : "works",
+                      v.id,
+                    );
                   patch({
                     peers: [...(db.peers || [])]
                       .filter((x) => x.id !== v.id)
@@ -271,7 +297,7 @@ export function Lookup({
           ))}
         </div>
       )}
-      {!peer && !compact && (
+      {!peer && !compact && !hideRefresh && (
         <div className="row flex-wrap">
           {db.metrics?.OpenAlex && (
             <button

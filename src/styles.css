@@ -2663,19 +2663,24 @@ nav .workspaceName svg {
   align-content: center;
   gap: 8px;
   min-width: 0;
-  padding: 16px;
+  padding: 12px;
 }
 .ticketBody strong {
+  line-height: 1.35;
   white-space: normal;
   display: flex;
   align-items: center;
   gap: 7px;
   letter-spacing: -0.02em;
   font-weight: 620;
-  font-size: 15px;
+  font-size: 14px;
 }
 .ticketBody strong span {
   overflow-wrap: anywhere;
+}
+.ticketBody strong span:last-child {
+  flex-shrink: 0;
+  max-width: 62%;
 }
 .ticketBody strong span:nth-child(2) {
   color: var(--blue);
@@ -3242,5 +3247,161 @@ nav .workspaceName svg {
     min-height: 32px;
     display: flex;
     align-items: center;
+  }
+}
+
+.shareEvent {
+  flex: none;
+}
+.shareCard:popover-open {
+  display: grid;
+  gap: 12px;
+  margin: auto;
+  width: min(366px, calc(100vw - 28px));
+  max-height: 80vh;
+  overflow: auto;
+  padding: 12px 16px 16px;
+  border: 1px solid var(--rule);
+  border-radius: 14px;
+  background: var(--paper);
+  color: var(--fg);
+  font-size: 13px;
+  box-shadow:
+    0 12px 48px #0003,
+    0 1px 5px #0002;
+}
+.shareCard::backdrop {
+  background: #15182326;
+}
+.shareCard .shareText {
+  white-space: pre-line;
+  user-select: text;
+  overflow-wrap: anywhere;
+  border-block: 1px solid var(--rule);
+  padding-block: 12px;
+  line-height: 1.55;
+}
+.shareCard .row {
+  gap: 6px;
+}
+@media (max-width: 410px) {
+  .shareCard .row.flex-wrap button:not([aria-label]) svg {
+    display: none;
+  }
+  .shareCard .row.flex-wrap button {
+    padding-inline: 9px;
+    font-size: 12px;
+  }
+  .shareCard .row.flex-wrap button[aria-label] {
+    min-width: 40px;
+  }
+}
+@container (max-width:430px) {
+  .stayDates > button {
+    width: 100%;
+    justify-content: center;
+  }
+}
+.shareCard small {
+  color: var(--blue);
+}
+.stayDates {
+  margin-top: 12px;
+  gap: 14px;
+  align-items: end;
+  font-size: 12px;
+}
+.stayDates .field {
+  flex: 0 1 152px;
+  min-width: 120px;
+}
+.stayDates input {
+  width: 100%;
+  min-width: 0;
+}
+.stayDates .grow {
+  padding-bottom: 5px;
+}
+.stayDates .grow div {
+  margin-top: 5px;
+}
+.roleList {
+  grid-column: 1/-1;
+}
+.roleList div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.roleList .chip {
+  min-height: 30px;
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+.roleList svg {
+  width: 13px;
+}
+.sourceList,
+.adviceRows {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+}
+.sourceList .sourceItem > .row {
+  align-items: flex-end;
+}
+.sourceItem > small {
+  display: block;
+  margin: 4px 0;
+  color: var(--sub);
+}
+.sourceList .textlink {
+  justify-self: start;
+}
+.adviceRows {
+  margin: 8px 0;
+}
+.adviceRows button {
+  justify-content: space-between;
+  text-align: left;
+  white-space: normal;
+  height: auto;
+  padding: 9px 12px;
+}
+.adviceRows small {
+  display: block;
+  font-size: 12px;
+  margin-top: 3px;
+}
+.tags .termChoices {
+  grid-column: 1/-1;
+  flex: 1 0 100%;
+  min-width: 0;
+  max-height: 166px;
+  overflow: auto;
+  border-top: 1px solid var(--rule);
+  padding: 4px;
+}
+.tags .termChoices button {
+  width: 100%;
+  min-height: 30px;
+  text-align: left;
+  justify-content: flex-start;
+  background: none;
+  color: var(--fg);
+  white-space: normal;
+}
+.tags .termChoices button:is(:hover, [aria-selected="true"]) {
+  background: var(--active);
+  color: var(--blue);
+}
+.audienceLabel {
+  color: var(--blue);
+}
+@media (max-width: 540px) {
+  .roleList .chip,
+  .tags .termChoices button {
+    min-height: 38px;
   }
 }

@@ -1,3 +1,4 @@
+import { eligible } from "../desktop/audience.cjs";
 import { publication } from "../desktop/publication.cjs";
 import { affinity, relevant } from "../desktop/topicMatch.cjs";
 import { topics } from "./topics";
@@ -91,6 +92,7 @@ type Workspace = {
   settings: Record<string, string>;
   tags: Record<string, string[]>;
   papers: string[];
+  paperMeta?: Record<string, { doi?: string; sources: string[] }>;
   entries: Entry[];
   contacts: any[];
   history: any[];
@@ -303,19 +305,15 @@ export const currentEventTopics = () =>
 export const eventIsVisible = (x: Entry, tags: string[]) =>
   x.group !== "events" ||
   (!x.dismissed &&
+    eligible(x, db.criteria.events?.audience ?? db.profile.status) &&
     affinity(
       x,
       tags,
       db.criteria.events?.focus?.filter((t) => tags.includes(t)),
     ).tier === "matching");
-export function mergeTitles(list: string[]) {
-  const unique = new Map(db.papers.map((v) => [v.trim().toLowerCase(), v]));
-  for (const row of list) {
-    const t = row.trim().slice(0, 600);
-    if (t && !unique.has(t.toLowerCase())) unique.set(t.toLowerCase(), t);
-  }
-  return Array.from(unique.values());
-}
+import { combine } from "../desktop/bibliography.cjs";
+export const mergeWorks = (records: any[]) =>
+  combine(db.papers, records, db.paperMeta);
 export const pubInput = () =>
   db.papers
     .slice(0, 120)

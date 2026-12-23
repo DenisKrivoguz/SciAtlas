@@ -6,6 +6,7 @@
     "jsx": "react-jsx",
     "noImplicitAny": false,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "skipLibCheck": true,
     "types": [
       "vite/client"

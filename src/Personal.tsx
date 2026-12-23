@@ -2,7 +2,7 @@ import { Button } from "@/components/ui/button";
 import { Updates } from "./Updates";
 import { Metrics, Lookup } from "./Metrics";
 import { Choice, areas, places, countries, nation, positions } from "./choices";
-import { autoTags, mergeTitles } from "./model";
+import { autoTags, mergeWorks } from "./model";
 import React, { useState, useRef, useEffect } from "react";
 import { api, db, patch, fail, id, pubInput, region } from "./model";
 import { Field, Link, Tags, useUI } from "./ui";
@@ -18,7 +18,7 @@ import {
   Building2,
   X,
 } from "lucide-react";
-import Papa from "papaparse";
+import { paperFile, pastedRinc } from "./paperImport";
 export const roles = [
   "Студент",
   "Бакалавр",
@@ -432,53 +432,127 @@ export function Profile({ compact = false }) {
       />
     );
   }
-  async function importFile(f: File) {
-    if (!f || f.size > 8000000) return toast("Выберите текстовый файл до 8 МБ");
-    const raw = await f.text();
-    if (/\.bib$/i.test(f.name))
-      show(
-        [
-          ...raw.matchAll(
-            /(?:^|[\s,])title\s*=\s*[{"](.+?)["}]\s*(?:,|\n|$)/gim,
-          ),
-        ].map((x) => x[1].replace(/[{}]/g, "")),
-      );
-    else if (/\.csv$/i.test(f.name)) {
-      const rows = Papa.parse<string[]>(raw, { skipEmptyLines: true }).data;
-      const i = rows[0]?.findIndex((x) =>
-        /^(title|название|заглавие|название статьи)$/i.test(x.trim()),
-      );
-      if (i == null || i < 0)
-        return toast("Нужен столбец Title или «Название»");
-      show(
-        rows
-          .slice(1)
-          .map((row) => row[i])
-          .filter(Boolean),
-      );
-    } else show(raw.split("\n").filter(Boolean));
+  const sources = [
+    ["eLIBRARY", "РИНЦ", "rinc"],
+    ["Google Scholar", "Google Scholar", "scholar"],
+    ["OpenAlex", "OpenAlex", "works"],
+    ["orcid", "ORCID", "orcidProfile"],
+  ];
+  const [report, setReport] = useState<Record<string, string>>({});
+  const [incoming, stage] = useState<any[]>([]);
+  const importBox = useRef<HTMLDetailsElement>(null);
+  function stageFile(rows) {
+    const records = rows.filter((x) => x.title?.trim());
+    if (!records.length)
+      return toast("Названия работ не найдены. Проверьте файл.");
+    const result = mergeWorks(records);
+    const fresh = result.papers.slice(db.papers.length);
+    stage(records);
+    show(fresh);
+    toast(
+      "Новых работ · " +
+        fresh.length +
+        " · Совпадений · " +
+        (records.length - fresh.length),
+    );
+    select("Публикации");
+    requestAnimationFrame(() => {
+      if (importBox.current) importBox.current.open = true;
+    });
   }
-  async function orcid() {
-    setLoading(true);
+  async function importFile(f: File) {
     try {
-      const rows = await api.orcid(
-        (db.profile.orcid || "").trim().split("/").pop(),
-      );
-      if (rows.length) save(rows);
-      if (!rows.length) toast("Нет открытых публикаций");
+      stageFile(await paperFile(f));
     } catch (e) {
       toast(fail(e));
-    } finally {
-      setLoading(false);
     }
   }
   function save(list: string[]) {
-    const papers = mergeTitles(list);
-    toast("Добавлено работ · " + (papers.length - db.papers.length));
-    patch({ papers, suggestions: [] });
+    const keep = new Set(list);
+    const changes = mergeWorks(
+      incoming.length
+        ? incoming.filter(
+            (x) =>
+              keep.has(x.title.trim().replace(/\s+/g, " ").slice(0, 600)) ||
+              db.papers.includes(x.title),
+          )
+        : list,
+    );
+    toast("Добавлено работ · " + (changes.papers.length - db.papers.length));
+    patch({ ...changes, suggestions: [] });
     setText("");
-    if (file.current) file.current.closest("details")?.removeAttribute("open");
+    stage([]);
     show([]);
+    if (importBox.current) importBox.current.open = false;
+  }
+  async function syncProfiles(only = "") {
+    const calls = sources
+      .filter(([key]) => (!only || key === only) && db.profile[key]?.trim())
+      .map(([key, label, mode]) => ({
+        key,
+        label,
+        mode,
+        value: db.profile[key].trim(),
+      }));
+    if (!only && db.profile.orcid?.trim() && !db.profile.OpenAlex?.trim())
+      calls.push({
+        key: "OpenAlex",
+        mode: "alexOrcid",
+        value: db.profile.orcid.trim(),
+        label: "OpenAlex",
+      });
+    if (!calls.length || loading) return;
+    setLoading(true);
+    setReport(Object.fromEntries(calls.map((x) => [x.key, "Загрузка…"])));
+    const results = await Promise.allSettled(
+      calls.map(({ mode, value }) => api.profile({ mode, value })),
+    );
+    const records: any[] = [],
+      profile = { ...db.profile },
+      metrics = { ...db.metrics },
+      messages = {};
+    for (const [i, result] of results.entries()) {
+      const { key, label, value, mode } = calls[i];
+      if (
+        mode === "alexOrcid"
+          ? db.profile.orcid?.trim() !== value || db.profile.OpenAlex?.trim()
+          : db.profile[key]?.trim() !== value
+      ) {
+        messages[key] = "Профиль изменён. Повторите.";
+        continue;
+      }
+      if (result.status === "rejected") {
+        messages[key] = fail(result.reason);
+        continue;
+      }
+      const { papers, stats, partial, records: meta } = result.value;
+      if (mode === "alexOrcid" && stats.id)
+        profile.OpenAlex = "https://openalex.org/" + stats.id;
+      if (result.value.linked)
+        for (const k of ["eLIBRARY", "Google Scholar", "OpenAlex"])
+          if (!profile[k] && result.value.linked[k])
+            profile[k] = result.value.linked[k];
+      records.push(
+        ...(meta || papers.map((title) => ({ title, source: label }))),
+      );
+      if (["Google Scholar", "OpenAlex"].includes(stats?.source))
+        metrics[stats.source] = stats;
+      messages[key] =
+        (partial ? "Часть списка · " : "Работ · ") + papers.length;
+    }
+    const changes = mergeWorks(records),
+      n = changes.papers.length - db.papers.length;
+    if (results.some((r) => r.status === "fulfilled"))
+      patch({
+        ...changes,
+        profile,
+        metrics,
+        suggestions: n ? [] : db.suggestions,
+      });
+    setReport(messages);
+    setLoading(false);
+    if (records.length)
+      toast("Добавлено · " + n + " · Совпадений · " + (records.length - n));
   }
   const interests = (
     <>
@@ -630,13 +704,41 @@ export function Profile({ compact = false }) {
       {tab === "О себе" && (
         <>
           <div className="grid grid-cols-2 gap-3">
-            {field("name", "Фамилия, имя, отчество")}
-            <Field
-              label="Статус"
-              options={[["", "Не выбран"], ...roles]}
-              value={db.profile.status}
-              on={(status) => patch({ profile: { ...db.profile, status } })}
-            />
+            <div className="col-span-full">
+              {field("name", "Фамилия, имя, отчество")}
+            </div>
+            <div className="field roleList">
+              <span>Статус</span>
+              <div role="group" aria-label="Статус">
+                {roles.map((role) => {
+                  const selected = (db.profile.status || "")
+                    .split(", ")
+                    .filter(Boolean);
+                  const on = selected.includes(role);
+                  return (
+                    <button
+                      key={role}
+                      aria-pressed={on}
+                      className={on ? "chip selected" : "chip"}
+                      onClick={() =>
+                        patch({
+                          profile: {
+                            ...db.profile,
+                            status: (on
+                              ? selected.filter((s) => s !== role)
+                              : [...selected, role]
+                            ).join(", "),
+                          },
+                        })
+                      }
+                    >
+                      {on && <Check />}
+                      {role}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
             {!compact && (
               <>
                 {field("latin", "Имя и фамилия по-английски")}
@@ -764,33 +866,75 @@ export function Profile({ compact = false }) {
           )}
         </>
       )}
+      <input
+        hidden
+        ref={file}
+        type="file"
+        accept=".csv,.ris,.txt,.bib,.html,.htm"
+        onChange={(e) => {
+          if (e.target.files?.[0]) importFile(e.target.files[0]);
+          e.target.value = "";
+        }}
+      />
       {tab === "Профили" && (
         <>
           <Lookup
+            hideRefresh
             onDone={(s) => {
               pick(s);
               select("Показатели");
             }}
           />
-          {field("Google Scholar", "Google Scholar · ID или ссылка")}
-          {field("orcid", "ORCID · номер или ссылка")}
-          <button
-            disabled={loading || !db.profile.orcid}
-            onClick={async () => {
-              await orcid();
-              select("Публикации");
-            }}
-          >
-            Получить публикации ORCID
-          </button>
-          {[
-            "Scopus",
-            "eLIBRARY",
-            "ResearchGate",
-            "CoLab",
-            "OpenAlex",
-            "GitHub",
-          ].map((k) => (
+          <div className="sourceList">
+            <div className="row flex-wrap">
+              <h3 className="grow">Источники публикаций</h3>
+              <button
+                className="primary"
+                disabled={
+                  loading || !sources.some(([key]) => db.profile[key]?.trim())
+                }
+                onClick={() => syncProfiles()}
+              >
+                <RefreshCw />
+                Обновить все
+              </button>
+            </div>
+            {sources.map(([key, label]) => (
+              <div key={key} className="sourceItem">
+                <div className="row">
+                  <Field
+                    label={label}
+                    placeholder={
+                      key === "eLIBRARY"
+                        ? "AuthorID или ссылка eLIBRARY"
+                        : key === "orcid"
+                          ? "Номер или ссылка"
+                          : "ID или ссылка"
+                    }
+                    value={db.profile[key]}
+                    on={(v) => {
+                      patch({ profile: { ...db.profile, [key]: v } });
+                      setReport({ ...report, [key]: "" });
+                    }}
+                  />
+                  <button
+                    disabled={loading || !db.profile[key]?.trim()}
+                    title={"Загрузить из " + label}
+                    aria-label={"Загрузить публикации · " + label}
+                    onClick={() => syncProfiles(key)}
+                  >
+                    <RefreshCw />
+                  </button>
+                </div>
+                {report[key] && <small role="status">{report[key]}</small>}
+              </div>
+            ))}
+            <button className="textlink" onClick={() => file.current?.click()}>
+              <Upload />
+              Импорт из файла
+            </button>
+          </div>
+          {["Scopus", "ResearchGate", "CoLab", "GitHub"].map((k) => (
             <div key={k} className="row">
               {field(k, k)}
               {db.profile[k]?.startsWith("http") && (
@@ -816,7 +960,7 @@ export function Profile({ compact = false }) {
               </button>
             )}
           </div>
-          <details>
+          <details ref={importBox}>
             <summary>Добавить вручную</summary>
             <div className="stack pt-3">
               <button
@@ -828,18 +972,9 @@ export function Profile({ compact = false }) {
                 onClick={() => file.current?.click()}
               >
                 <Upload />
-                Выбрать CSV, BibTeX или TXT
+                HTML РИНЦ, CSV, RIS, BibTeX или TXT
               </button>
-              <input
-                hidden
-                ref={file}
-                type="file"
-                accept=".csv,.txt,.bib"
-                onChange={(e) => {
-                  if (e.target.files?.[0]) importFile(e.target.files[0]);
-                  e.target.value = "";
-                }}
-              />
+
               {loading && <p>Запрашиваю открытые работы…</p>}
               {preview.length > 0 ? (
                 <div className="inset stack">
@@ -862,7 +997,14 @@ export function Profile({ compact = false }) {
                     <button className="primary" onClick={() => save(preview)}>
                       Добавить выбранные
                     </button>
-                    <button onClick={() => show([])}>Отмена</button>
+                    <button
+                      onClick={() => {
+                        stage([]);
+                        show([]);
+                      }}
+                    >
+                      Отмена
+                    </button>
                   </div>
                 </div>
               ) : (
@@ -870,12 +1012,27 @@ export function Profile({ compact = false }) {
                   <Field
                     area
                     label="Названия статей, по одному в строке"
+                    onPaste={(e) => {
+                      const html = e.clipboardData.getData("text/html");
+                      if (!html || html.length > 8000000) return;
+                      const rows = pastedRinc(html);
+                      if (rows.length) {
+                        e.preventDefault();
+                        stageFile(rows);
+                      }
+                    }}
                     value={text}
                     on={setText}
                   />
                   <button
                     disabled={!text.trim()}
-                    onClick={() => save(text.split("\n"))}
+                    onClick={() => {
+                      stage([]);
+                      const result = mergeWorks(text.split("\n"));
+                      patch({ ...result, suggestions: [] });
+                      setText("");
+                      if (importBox.current) importBox.current.open = false;
+                    }}
                   >
                     Добавить в список
                   </button>
@@ -883,7 +1040,7 @@ export function Profile({ compact = false }) {
               )}
             </div>
           </details>
-          <div className="row">
+          <div className="row flex-wrap">
             <h3>Мои работы · {db.papers.length}</h3>
             <input
               type="search"
@@ -901,13 +1058,25 @@ export function Profile({ compact = false }) {
             {papers.map(({ title: v, i }) => (
               <div key={i} className="paperRow">
                 <small>{i + 1}</small>
-                <span>{v}</span>
+                <span>
+                  {v}
+                  {!!db.paperMeta?.[v]?.sources.length && (
+                    <small className="block">
+                      {db.paperMeta[v].sources.join(" · ")}
+                    </small>
+                  )}
+                </span>
                 <button
                   title="Удалить из списка"
                   className="plain ml-auto"
                   onClick={() =>
                     patch({
                       papers: db.papers.filter((x) => x !== v),
+                      paperMeta: Object.fromEntries(
+                        Object.entries(db.paperMeta || {}).filter(
+                          ([title]) => title !== v,
+                        ),
+                      ),
                       suggestions: [],
                     })
                   }

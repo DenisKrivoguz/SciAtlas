@@ -63,6 +63,7 @@ export function Link({ url, children }: any) {
     </a>
   ) : null;
 }
+import { suggestTerms } from "./disciplines";
 export function Tags({
   values,
   on,
@@ -70,10 +71,18 @@ export function Tags({
   compact = false,
 }: any) {
   const [val, set] = useState("");
-  function add() {
-    const v = val.trim().replace(/^#+/, "");
+  const [focus, show] = useState(false),
+    [cursor, move] = useState(-1),
+    id = React.useId();
+  const input = useRef<HTMLInputElement>(null);
+  const choices = focus ? suggestTerms(val, values) : [];
+  function add(chosen = val) {
+    const v = chosen.trim().replace(/^#+/, "");
     if (v) {
-      on([...new Set([...values, v])]);
+      if (!values.some((x) => x.toLowerCase() === v.toLowerCase()))
+        on([...values, v]);
+      move(-1);
+      input.current?.focus();
       set("");
     }
   }
@@ -92,24 +101,74 @@ export function Tags({
         ))}
       </div>
       <input
+        ref={input}
         aria-label={placeholder}
         value={val}
         placeholder={placeholder}
-        onChange={(e) => set(e.target.value)}
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={!!choices.length}
+        aria-controls={choices.length ? id : undefined}
+        aria-activedescendant={choices[cursor] ? id + cursor : undefined}
+        onFocus={() => show(true)}
+        onBlur={() => show(false)}
+        onChange={(e) => {
+          set(e.target.value);
+          move(-1);
+          show(true);
+        }}
         onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === "Escape" && choices.length) {
+            e.preventDefault();
+            e.stopPropagation();
+            show(false);
+            return;
+          }
+          if (choices.length && ["ArrowUp", "ArrowDown"].includes(e.key)) {
+            e.preventDefault();
+            const n =
+              e.key === "ArrowDown"
+                ? (cursor + 1) % choices.length
+                : cursor <= 0
+                  ? choices.length - 1
+                  : cursor - 1;
+            move(n);
+            document
+              .getElementById(id + n)
+              ?.scrollIntoView({ block: "nearest" });
+            return;
+          }
           if (e.key === "Enter") {
             e.preventDefault();
-            add();
+            add(choices[cursor] || val);
           }
         }}
       />
-      <button className="plain" aria-label="Добавить" onClick={add}>
+      <button className="plain" aria-label="Добавить" onClick={() => add()}>
         <Plus />
       </button>
+      {!!choices.length && (
+        <div className="termChoices" id={id} role="listbox">
+          {choices.map((term, i) => (
+            <button
+              id={id + i}
+              role="option"
+              aria-selected={i === cursor}
+              key={term}
+              tabIndex={-1}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => add(term)}
+            >
+              {term}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
-export function Modal({ children, title, close, wide = false }: any) {
+export function Modal({ children, title, close, action, wide = false }: any) {
   const { notices, msg } = useUI();
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -132,7 +191,8 @@ export function Modal({ children, title, close, wide = false }: any) {
     >
       <div className="sheet">
         <div className="row">
-          <h2>{title}</h2>
+          <h2 className="grow">{title}</h2>
+          {action}
           <button
             className="plain ml-auto"
             onClick={close}

@@ -104,6 +104,20 @@ app.whenReady().then(() => {
   handle("theme", (v) => {
     if (["light", "dark", "system"].includes(v)) nativeTheme.themeSource = v;
   });
+  function eventText(text) {
+    if (typeof text !== "string" || !text.trim() || text.length > 3600)
+      throw Error("Некорректная карточка");
+    return text;
+  }
+  handle("copyEvent", (text) =>
+    require("electron").clipboard.writeText(eventText(text)),
+  );
+  handle("shareEvent", (text) => {
+    if (process.platform !== "darwin") throw Error("Недоступно");
+    const { ShareMenu } = require("electron");
+    const menu = new ShareMenu({ texts: [eventText(text)] });
+    menu.popup({ browserWindow: win });
+  });
   handle("open", (s) => {
     const u = engine.url(s);
     if (u) return shell.openExternal(u);

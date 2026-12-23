@@ -215,7 +215,99 @@ function author(x) {
     updated: new Date().toISOString(),
   };
 }
+const { rincRows, rincId, decodeFile } = require("./bibliography.cjs");
+async function orcidNames(term) {
+  const parts = term
+    .replace(/[^\p{L}\d -]/gu, " ")
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 3);
+  if (!parts.length) return [];
+  const search = parts
+    .slice(0, 2)
+    .map((p) => '(family-name:"' + p + '" OR given-names:"' + p + '")')
+    .join(" AND ");
+  const r = await get(
+    "https://pub.orcid.org/v3.0/expanded-search/?" +
+      new URLSearchParams({ q: search, rows: "10" }),
+    "ORCID",
+  );
+  return (r["expanded-result"] || [])
+    .map((x) => ({
+      source: "ORCID",
+      id: x["orcid-id"],
+      orcid: x["orcid-id"],
+      name:
+        x["credit-name"] ||
+        [x["given-names"], x["family-names"]].filter(Boolean).join(" "),
+      org: x["institution-name"]?.join(", "),
+    }))
+    .filter((x) => x.id && x.name);
+}
+async function loadRinc(value) {
+  const id = rincId(value);
+  if (!id) throw Error("Нужен AuthorID РИНЦ или ссылка на профиль eLIBRARY");
+  const base = "https://www.elibrary.ru/author_items.asp?authorid=" + id;
+  const records = [];
+  const seen = new Set();
+  let partial = false;
+  let target = base;
+  try {
+    while (target && !seen.has(target) && seen.size < 40) {
+      seen.add(target);
+      const r = await fetch(target, { signal: AbortSignal.timeout(16000) });
+      const resultUrl = r.headers.get("X-Source") || r.url || target;
+      if (
+        !r.ok ||
+        rincId(resultUrl) !== id ||
+        !/^https:\/\/(?:www\.)?elibrary\.ru\/author_items\.asp\?/i.test(
+          resultUrl,
+        )
+      )
+        throw Error();
+      const text = decodeFile(await r.arrayBuffer());
+      const rows = rincRows(text, decodeHtml);
+      if (!rows.length) throw Error();
+      const old = records.length;
+      const known = new Set(records.map((x) => x.title));
+      records.push(...rows.filter((x) => !known.has(x.title)));
+      if (records.length === old) {
+        partial = true;
+        break;
+      }
+      const next = [
+        ...text.matchAll(/href=["']([^"']*author_items\.asp\?[^"']+)["']/gi),
+      ]
+        .map((m) => new URL(m[1].replace(/&amp;/g, "&"), base))
+        .find(
+          (u) =>
+            u.origin === "https://www.elibrary.ru" &&
+            u.pathname === "/author_items.asp" &&
+            u.searchParams.get("authorid") === id &&
+            Number(u.searchParams.get("pagenum")) === seen.size + 1,
+        );
+      target = next ? base + "&pagenum=" + (seen.size + 1) : "";
+      partial =
+        !!target ||
+        /goto_page|javascript:\s*page\(|следующая страница/i.test(text);
+    }
+  } catch {
+    if (!records.length)
+      throw Error(
+        "Список РИНЦ недоступен. Импортируйте сохранённую страницу или файл.",
+      );
+    partial = true;
+  }
+  return {
+    records,
+    papers: records.map((x) => x.title),
+    partial,
+    stats: { source: "РИНЦ", id },
+  };
+}
+
 async function profiles({ mode, value }) {
+  if (mode === "rinc") return loadRinc(value);
   const q = String(value || "")
     .trim()
     .slice(0, 200);
@@ -245,6 +337,13 @@ async function profiles({ mode, value }) {
   const orcid = /^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$/i.test(id)
     ? id.toUpperCase()
     : "";
+  if (mode === "alexOrcid") {
+    if (!orcid) throw Error("Проверьте номер ORCID");
+    const matches = await profiles({ mode: "find", value: orcid });
+    if (matches.length !== 1)
+      throw Error("Укажите OpenAlex ID, чтобы уточнить автора.");
+    return profiles({ mode: "works", value: matches[0].id });
+  }
   if (mode === "orcidProfile") {
     if (!orcid) throw Error("Проверьте номер ORCID");
     const base = "https://pub.orcid.org/v3.0/" + orcid + "/";
@@ -255,6 +354,22 @@ async function profiles({ mode, value }) {
     if (person.status === "rejected" && works.status === "rejected")
       throw person.reason;
     const name = person.status === "fulfilled" ? person.value?.name : null;
+    const linked = {};
+    if (person.status === "fulfilled") {
+      for (const row of person.value?.["researcher-urls"]?.["researcher-url"] ||
+        []) {
+        try {
+          const u = new URL(row.url?.value);
+          if (!["http:", "https:"].includes(u.protocol)) continue;
+          if (/^(?:www\.)?elibrary\.ru$/i.test(u.hostname) && rincId(u.href))
+            linked.eLIBRARY = rincId(u.href);
+          if (u.hostname === "scholar.google.com" && googleScholarId(u.href))
+            linked["Google Scholar"] = googleScholarId(u.href);
+          if (u.hostname === "openalex.org" && /^\/A\d+$/i.test(u.pathname))
+            linked.OpenAlex = u.pathname.slice(1);
+        } catch {}
+      }
+    }
     const fullName =
       name?.["credit-name"]?.value ||
       [name?.["given-names"]?.value, name?.["family-name"]?.value]
@@ -271,7 +386,22 @@ async function profiles({ mode, value }) {
         "Нет открытого имени и работ в ORCID. Попробуйте поиск по ФИО.",
       );
     return {
+      linked,
       stats: { source: "ORCID", id: orcid, orcid, name: fullName },
+      records:
+        works.status === "fulfilled"
+          ? (works.value.group || []).flatMap((g) => {
+              const w = g["work-summary"]?.[0],
+                title = w?.title?.title?.value;
+              const doi = [
+                ...(g["external-ids"]?.["external-id"] || []),
+                ...(w?.["external-ids"]?.["external-id"] || []),
+              ].find((d) => d["external-id-type"] === "doi")?.[
+                "external-id-value"
+              ];
+              return title ? [{ title, doi, source: "ORCID" }] : [];
+            })
+          : [],
       papers,
       partial: works.status === "rejected",
     };
@@ -297,9 +427,29 @@ async function profiles({ mode, value }) {
         })
       ).results.map(author);
     const names = query.split(" ");
-    const results = await search(query);
+    let results = [],
+      offline = false;
+    try {
+      results = await search(query);
+    } catch {
+      offline = true;
+    }
+    const fallback = async (alt) => {
+      const out = await Promise.allSettled(
+        [...new Set([query, alt].filter(Boolean))].map(orcidNames),
+      );
+      if (out.every((x) => x.status === "rejected") && offline)
+        throw Error("OpenAlex и ORCID не ответили. Повторите поиск позже.");
+      return [
+        ...new Map(
+          out
+            .flatMap((x) => (x.status === "fulfilled" ? x.value : []))
+            .map((x) => [x.id, x]),
+        ).values(),
+      ].slice(0, 12);
+    };
     if (!/[а-яё]/i.test(query) || names.length < 2 || results.length >= 5)
-      return results;
+      return results.length ? results : fallback();
     const latin =
       "a b v g d e e zh z i i k l m n o p r s t u f kh ts ch sh shch _ y _ e yu ya".split(
         " ",
@@ -312,12 +462,15 @@ async function profiles({ mode, value }) {
         (c) => latin["абвгдеёжзийклмнопрстуфхцчшщъыьэюя".indexOf(c)],
       )
       .replace(/_/g, "");
-    const more = await search(alternative).catch(() => []);
+    const more = offline ? [] : await search(alternative).catch(() => []);
+    if (!more.length && !results.length) return fallback(alternative);
     return [
       ...new Map([...results, ...more].map((r) => [r.id, r])).values(),
     ].slice(0, 10);
   }
-  if (mode === "works" && /^A\d+$/i.test(q)) {
+  if (mode === "works" && /^A\d+$/i.test(id)) {
+    const q = id.toUpperCase(),
+      records = [];
     const stats = author(await alex("authors/" + q, {})),
       papers = [];
     let partial = false;
@@ -331,7 +484,7 @@ async function profiles({ mode, value }) {
       try {
         data = await alex("works", {
           filter: "author.id:" + q,
-          select: "id,title",
+          select: "id,title,doi",
           per_page: 100,
           cursor,
         });
@@ -347,7 +500,10 @@ async function profiles({ mode, value }) {
         const key = x.id || x.title;
         if (!key || ids.has(key)) continue;
         ids.add(key);
-        if (x.title) papers.push(x.title);
+        if (x.title) {
+          papers.push(x.title);
+          records.push({ title: x.title, doi: x.doi, source: "OpenAlex" });
+        }
       }
       const total = data.meta?.count;
       if (Number.isFinite(total) && ids.size >= total) break;
@@ -357,7 +513,7 @@ async function profiles({ mode, value }) {
         break;
       }
     }
-    return { stats, papers, partial };
+    return { stats, papers, partial, records };
   }
   if (mode === "scholar") {
     const id = googleScholarId(q);

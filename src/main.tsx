@@ -1,3 +1,6 @@
+import { shortlist, localAdvice } from "./advisor";
+import { audienceOf } from "../desktop/audience.cjs";
+import { submissionDate } from "./submission";
 import { Button } from "@/components/ui/button";
 import { Countries } from "./choices";
 import { parseFees } from "../desktop/eventFees.cjs";
@@ -287,16 +290,78 @@ function Composer() {
   function send() {
     if (!value.trim() || busy) return;
     const q = value.trim();
+    const askEvents =
+      /конфер|тезис|выступ|доклад|симпозиум|мероприяти|опубликов|conference|abstract/i.test(
+        q,
+      );
+    const roles = db.criteria.events?.audience ?? db.profile.status ?? "";
+    const matches = shortlist(
+      db.entries,
+      q,
+      day(),
+      roles,
+      currentEventTopics(),
+    );
+    const previous = db.history.at(-1)?.cards;
+    const local =
+      askEvents &&
+      /сроч|подбер|найд|посовет|порекоменд|куда|когда|где|каки|каку|успе|хочу|покаж|нуж|ближай|подход|список|скоро/i.test(
+        q,
+      ) &&
+      !web &&
+      !/напиши|подготовь|составь|черновик|отредакт|переведи|придумай|объясни|сформулируй/i.test(
+        q,
+      );
+    if (local) {
+      patch({
+        history: [
+          ...db.history,
+          { q, ...localAdvice(matches, q), local: true },
+        ],
+      });
+      go("chat");
+      set("");
+      return;
+    }
+    const refs = askEvents
+      ? matches
+      : previous?.length
+        ? previous
+            .map((id) => db.entries.find((e) => e.id === id && !e.dismissed))
+            .filter(Boolean)
+            .map((x) => ({
+              id: x.id,
+              title: displayTitle(x),
+              city: x.city,
+              start: x.start,
+              due: submissionDate(x),
+              evidence: x.submission?.slice(0, 120),
+            }))
+        : [];
     run(
       "chat",
       {
+        ...(refs.length
+          ? {
+              catalog: refs
+                .slice(0, 3)
+                .map(({ id, score, ...publicFields }) => publicFields),
+            }
+          : {}),
         history: db.history
+          .filter((h) => !h.local)
           .slice(-4)
           .map((x) => [x.q, x.answer.slice(0, 2000)]),
         q,
         web,
       },
-      (r) => patch({ history: [...db.history, { q, ...r }] }),
+      (r) =>
+        patch({
+          history: [
+            ...db.history,
+            { q, ...r, cards: refs.slice(0, 3).map((x) => x.id) },
+          ],
+        }),
     );
     if (db.settings.engine) {
       go("chat");
@@ -533,7 +598,7 @@ function Contacts() {
   );
 }
 function Page({ page }) {
-  const { go } = useUI();
+  const { go, open } = useUI();
   switch (page) {
     case "home":
       return <HomePage />;
@@ -570,6 +635,52 @@ function Page({ page }) {
             <div key={i}>
               <b>{h.q}</b>
               <Reply data={h} />
+              {h.cards?.length > 0 && (
+                <div className="adviceRows">
+                  {h.cards.map((id) => {
+                    const x = db.entries.find(
+                      (y) => y.id === id && !y.dismissed,
+                    );
+                    if (!x) return null;
+                    const due =
+                      (/стать[яиую]/i.test(h.q) &&
+                        !/тезис/i.test(h.q) &&
+                        x.paperDue) ||
+                      submissionDate(x);
+                    return (
+                      <button key={id} onClick={() => open(id)}>
+                        <span>
+                          <b>{displayTitle(x)}</b>
+                          <small>
+                            {[
+                              x.city,
+                              pretty(x.start),
+                              ...audienceOf(x),
+                              due
+                                ? due < day()
+                                  ? "Срок прошёл"
+                                  : (due === x.abstractDue
+                                      ? "Тезисы до "
+                                      : due === x.paperDue
+                                        ? "Статья до "
+                                        : "Подача до ") + pretty(due)
+                                : "Уточнить срок",
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </small>
+                        </span>
+                        <ChevronRight />
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              {h.local && (
+                <button className="textlink" onClick={() => go("events")}>
+                  Все конференции
+                </button>
+              )}
             </div>
           ))}
           <Composer />
@@ -749,6 +860,7 @@ function App() {
       const criteria = {
         ...last,
         ...saved,
+        audience: saved.audience ?? db.profile.status ?? "",
         countries: saved.countries || last.countries || ["RU"],
         group,
         region: group === "funds" ? (saved.region ?? last.region) : "",

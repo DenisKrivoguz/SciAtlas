@@ -10,6 +10,8 @@ for (const channel of [
   "status",
   "login",
   "open",
+  "shareEvent",
+  "copyEvent",
   "mail",
   "cancel",
   "orcid",

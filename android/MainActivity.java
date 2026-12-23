@@ -79,6 +79,20 @@ public class MainActivity extends Activity {
          JSONObject x=new JSONObject(params);
          Object result=true;
          switch(op){
+           case "shareEvent": case "copyEvent":
+             String card=x.getString("text");
+             if(card.trim().isEmpty()||card.length()>3600)throw new IOException("Некорректная карточка");
+             runOnUiThread(()->{
+               try{
+                 if(op.equals("shareEvent")){
+                   Intent share=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,card);
+                   startActivity(Intent.createChooser(share,"Поделиться конференцией"));
+                 } else {
+                   getSystemService(android.content.ClipboardManager.class).setPrimaryClip(android.content.ClipData.newPlainText("Конференция",card));
+                 }
+                 reply(id,true,true);
+               }catch(Exception e){reply(id,false,"Невозможно передать карточку");}
+             });return;
            case "stayPage":
              String target=x.getString("url");
              Uri source=Uri.parse(target);

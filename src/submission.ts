@@ -48,3 +48,70 @@ export function fitsSubmission(x, status: string, today: string) {
     ? status === "closed"
     : status === "active" || status === "open";
 }
+
+// Share only public fields. The entry also contains personal notes, a trip and an application.
+export function conferenceCard(x, title: string) {
+  const clean = (v) =>
+    String(v || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 480);
+  const date = (s) =>
+    /^\d{4}-\d\d-\d\d$/.test(s || "") && Number.isFinite(Date.parse(s))
+      ? s.split("-").reverse().join(".")
+      : "";
+  let country = "";
+  try {
+    if (/^[A-Z]{2}$/.test(x.countryCode))
+      country =
+        new Intl.DisplayNames("ru", { type: "region", fallback: "none" }).of(
+          x.countryCode,
+        ) || "";
+  } catch {}
+  const city = clean(x.city);
+  const place = [city, city.includes(country) ? "" : country]
+    .filter(Boolean)
+    .join(", ");
+  const range = [date(x.start), x.end > x.start ? date(x.end) : ""]
+    .filter(Boolean)
+    .join(" – ");
+  const due = submissionDate(x);
+  let link = "";
+  try {
+    const u = new URL(x.source);
+    if (
+      ["https:", "http:"].includes(u.protocol) &&
+      !u.username &&
+      !u.password
+    ) {
+      for (const k of [...u.searchParams.keys()])
+        if (
+          /(?:^utm_|fbclid|gclid|yclid|token|key|auth|session|signature|email|password|secret|credential|^sig$|^code$)/i.test(
+            k,
+          )
+        )
+          u.searchParams.delete(k);
+      u.hash = "";
+      if (u.href.length < 1800) link = u.href;
+    }
+  } catch {}
+  const text = [
+    clean(title),
+    [range, place].filter(Boolean).join(" · "),
+    due
+      ? (due === x.abstractDue
+          ? "Аннотация"
+          : due === x.paperDue
+            ? "Статья"
+            : /регистрац|registration/i.test(x.deadlineLabel || "")
+              ? "Регистрация"
+              : "Подача") +
+        " до " +
+        date(due)
+      : "",
+    link,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  return { text, link };
+}
