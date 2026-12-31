@@ -17,6 +17,7 @@ for (const channel of [
   "orcid",
   "profile",
   "photo",
+  "rankEvents",
   "eventFacts",
   "exchange",
   "refreshTrip",

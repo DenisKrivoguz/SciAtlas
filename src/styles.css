@@ -3454,3 +3454,39 @@ main:has(> .updateLine) > header {
     min-height: 38px;
   }
 }
+.eventInfo .eventSpecs .paperTerms {
+  display: flex;
+  gap: 5px 12px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.paperTerms > span:not(.factTip), .paperTerms a {
+  font-size: 12px;
+}
+.paperTerms > span:not(.factTip) {
+  color: var(--sub);
+}
+.paperTerms strong {
+  white-space: nowrap;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.eventViews {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.eventViews [data-slot="toggle-group-item"] {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.overviewmain .quick {grid-template-columns: repeat(auto-fit,minmax(min(204px,100%),1fr));column-gap:18px}
+.actionLine .grow {min-width:0;text-align:left;}
+.actionLine small {white-space:nowrap;margin:0;}
+@media(max-width:540px){
+  .actionLine {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px;}
+  .actionLine small {grid-column:1; text-align:left;}
+  .actionLine svg {grid-column:2;grid-row:1/3;}
+}

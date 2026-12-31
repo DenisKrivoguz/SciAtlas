@@ -1,3 +1,4 @@
+import decision from "../desktop/decision.cjs";
 import { eligible, audienceOf } from "../desktop/audience.cjs";
 import matchTopics from "../desktop/topicMatch.cjs";
 const { affinity } = matchTopics;
@@ -6,6 +7,7 @@ import { displayTitle } from "./eventText.ts";
 
 // Only fields from the announcement. No private forms, contacts, trips or notes.
 export function shortlist(rows, q, today, roles, tags) {
+  const intent = decision.request(q);
   const abstract = /тезис|аннотац|abstract/i.test(q);
   const wantsPaper = /стать[яиую]|full paper/i.test(q);
   const talk = /выступ|доклад|тезис|опублик|пода[тьч]|участв/i.test(q);
@@ -27,6 +29,7 @@ export function shortlist(rows, q, today, roles, tags) {
       if (
         x.dismissed ||
         x.group !== "events" ||
+        !decision.fits(x, intent) ||
         !eligible(x, roles) ||
         !x.title ||
         (x.end || x.start || "9999") < today ||
@@ -36,6 +39,7 @@ export function shortlist(rows, q, today, roles, tags) {
       const title = displayTitle(x),
         body = [
           x.kind,
+          x.proceedings?.kind?.value,
           x.submission,
           x.terms,
           x.requirements,
@@ -46,12 +50,31 @@ export function shortlist(rows, q, today, roles, tags) {
         ]
           .filter(Boolean)
           .join(" ");
-      const due = abstract
-        ? x.abstractDue || submissionDate(x)
-        : wantsPaper
-          ? x.paperDue || submissionDate(x)
-          : submissionDate(x);
+      const due = intent.visits
+        ? x.deadline || ""
+        : abstract
+          ? x.abstractDue || submissionDate(x)
+          : wantsPaper
+            ? x.paperDue || submissionDate(x)
+            : submissionDate(x);
       if (due && due < today) return [];
+      if (intent.visits)
+        return [
+          {
+            id: x.id,
+            title,
+            city: x.city,
+            start: x.start,
+            due,
+            score:
+              (x.star ? 2 : 0) +
+              terms.filter((t) =>
+                [x.title, x.theme, x.city].join(" ").toLowerCase().includes(t),
+              ).length *
+                5,
+            visit: true,
+          },
+        ];
       if (
         talk &&
         due &&
@@ -102,6 +125,9 @@ export function shortlist(rows, q, today, roles, tags) {
         (due ? 12 : 0) +
         (exact ? 14 : 0) +
         (publication && abstract ? 12 : 0) +
+        (wantsPaper && x.proceedings?.kind?.value === "Сборник статей"
+          ? 12
+          : 0) +
         (tier === "matching" ? 6 : tier === "related" ? 2 : 0) +
         Math.min(named, 3) * 10 +
         (x.star ? 1 : 0);
@@ -115,6 +141,9 @@ export function shortlist(rows, q, today, roles, tags) {
           topics: hits.slice(0, 3),
           audience: audienceOf(x),
           publication,
+          proceedings: x.proceedings?.kind?.value,
+          publishingFee:
+            x.proceedings?.price?.value || x.proceedings?.included?.value,
           evidence,
           exact,
           score,
@@ -130,11 +159,18 @@ export function shortlist(rows, q, today, roles, tags) {
     .slice(0, 5);
 }
 export function localAdvice(list, q) {
+  if (decision.request(q).visits)
+    return {
+      answer: list.length
+        ? "Ближайшие мероприятия для посещения"
+        : "В базе пока нет подходящих мероприятий для посещения.",
+      cards: list.slice(0, 3).map((x) => x.id),
+    };
   const confirmed = list.filter((x) => x.exact && x.due);
   if (!list.length)
     return {
       answer:
-        "В базе не нашёл подходящих конференций. Обновите поиск или измените фильтр участников.",
+        "В базе нет конференций с подтверждением всех запрошенных условий.",
       cards: [],
     };
   const picks = (confirmed.length ? confirmed : list).slice(0, 3);
@@ -145,11 +181,15 @@ export function localAdvice(list, q) {
         "». Срок подачи до " +
         picks[0].due.split("-").reverse().join(".") +
         ". " +
-        (/тезис|публи/i.test(q)
-          ? picks[0].publication
-            ? "В объявлении упоминается публикация тезисов. Проверьте требования к докладу и оформлению."
-            : "Публикацию тезисов в сборнике нужно уточнить у организаторов."
-          : "Сверьте требования к докладу.")
+        (picks[0].proceedings && !/тезис/i.test(q)
+          ? [picks[0].proceedings, picks[0].publishingFee]
+              .filter(Boolean)
+              .join(" · ")
+          : /тезис|публи/i.test(q)
+            ? picks[0].publication
+              ? "В объявлении упоминается публикация тезисов. Проверьте требования к докладу и оформлению."
+              : "Публикацию тезисов в сборнике нужно уточнить у организаторов."
+            : "Сверьте требования к докладу.")
       : "В базе нет точного совпадения с известным сроком подачи. В этих объявлениях стоит уточнить условия.",
     cards: picks.map((x) => x.id),
   };

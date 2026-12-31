@@ -636,3 +636,37 @@ button[data-slot],
     margin-right: 6px;
   }
 }
+@media (max-width: 480px) {
+  .sheet .decisionBar:has(button[title="Удалить запись"]) button:not(.plain) {
+    flex: 1 0 auto;
+    white-space: nowrap;
+  }
+  .sheet .eventInfo .eventSpecs .paperTerms {
+    gap: 4px 8px;
+  }
+}
+@media (max-width: 620px) {
+  .eventViews [data-slot="toggle-group-item"] {
+    flex: 1 0 auto;
+    font-size: 12px;
+    min-width: 30px;
+    padding-inline: 5px;
+  }
+}
+@media (max-width: 380px) {
+  .eventViews [data-slot="toggle-group-item"] {
+    padding-inline: 3px;
+  }
+}
+
+@media (max-width: 720px) {
+  .resultHeading.visitsBar:has(.eventViews) {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 36%);
+    gap: 8px;
+  }
+  .resultHeading.visitsBar .agencySelect:last-child {
+    margin: 0;
+    width: 100%;
+    max-width: 100%;
+  }
+}

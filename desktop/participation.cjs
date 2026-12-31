@@ -13,6 +13,14 @@ function attendance(text = "", label = false) {
     );
   const clean = s
     .replace(
+      /без очного (?:участия|доклада|выступления)|(?:выступить|доклад\S*) (?:онлайн|дистанционно) (?:нельзя|невозможно)|(?:онлайн|дистанционн\S*)[ -]выступлени\S* не (?:допуска|предусмотр)\S*/g,
+      " ",
+    )
+    .replace(
+      /онлайн[- ](?:трансляци|регистраци|подач|оплат|заявк)[а-я]*|(?:online|virtual) (?:broadcast|streaming|registration|payment|submission|application|form)\b/g,
+      " ",
+    )
+    .replace(
       /(?:заочн|дистанционн|онлайн|очн)[а-я]*[ -](?:участие|формат|форма|доклад)[^.;]{0,35}?не (?:предусмотр|допуск|провод|разреш)[а-я]*/g,
       " ",
     )
@@ -50,7 +58,7 @@ function attendance(text = "", label = false) {
   ).join(" ");
   const words = compact ? clean : lists;
   const inPerson =
-    /face.to.face only/.test(clean) ||
+    /face.to.face only|очны[ех] и заочны[ех] доклад/.test(clean) ||
     hybrid ||
     both ||
     /(?:^|[^а-я])очн(?:о|ое|ая|ой|ый|ом|ую)(?![а-я])|\bin.person\b/.test(
@@ -60,7 +68,9 @@ function attendance(text = "", label = false) {
       clean,
     );
   const online =
-    /дистанционно в формате|дистанционного участия/.test(clean) ||
+    /дистанционно в формате|дистанционного участия|выступить (?:онлайн|дистанционно)|доклады онлайн/.test(
+      clean,
+    ) ||
     hybrid ||
     /(?:^|[^а-я])(?:онлайн(?![ -](?:регистрац|заявк|оплат|подач))|дистанционн)|\b(?:online|virtual|remote)\b/.test(
       words,
@@ -71,7 +81,7 @@ function attendance(text = "", label = false) {
   const absent =
     (both ||
       /заочн/.test(words) ||
-      /заочн[а-я]* (?:форм|участи|публикац|доклад)|(?:публикац|размещени)[^.;]{0,65}без (?:устного |очного )?(?:выступлен|доклад)|publication without (?:a )?presentation/i.test(
+      /заочн[а-я]* (?:форм|участи|публикац|доклад)|(?:публикац|размещени)[^.;]{0,65}без (?:устного )?(?:выступлен|доклад)|publication without (?:a )?presentation/i.test(
         clean,
       )) &&
     !/(?:выступление|доклад|представление доклада) обязател|обязательн[а-я]* (?:устн[а-я]* )?выступлен|только (?:при условии выступления|после выступления)|не (?:будут )?публикуются без|без (?:выступления|доклада) не|presentation (?:is )?(?:mandatory|required)|must (?:be )?present(?:ed)?\b|will not include papers that have not been presented/i.test(

@@ -54,7 +54,7 @@ const build = await rolldown({
           ].includes(id)
         )
           return resolve("android/native.js");
-        if (["node:child_process", "node:fs"].includes(id))
+        if (["node:child_process", "node:fs", "./readLetter.cjs"].includes(id))
           return "\0optional-pdftotext";
       },
       load(id) {

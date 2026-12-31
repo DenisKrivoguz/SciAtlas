@@ -1,4 +1,12 @@
-import { ranked, supports } from "../desktop/participation.cjs";
+import {
+  forVisitors,
+  visitKind,
+  visitTypes,
+} from "../desktop/eventPurpose.cjs";
+import { topics as abstractTopics } from "./topics";
+import { authorModes, tariff, verification } from "../desktop/decision.cjs";
+import { fitsMobility } from "../desktop/mobilityRules.cjs";
+import { ranked } from "../desktop/participation.cjs";
 import { Carriers } from "./Carriers";
 import { conferenceCard, submissionDate, fitsSubmission } from "./submission";
 import { DropdownMenu } from "radix-ui";
@@ -19,6 +27,13 @@ import {
   CollapsibleContent,
 } from "@/components/ui/collapsible";
 import { affinity } from "../desktop/topicMatch.cjs";
+import { publicationPrice } from "../desktop/proceedings.cjs";
+import {
+  checkEntry,
+  checkLetters,
+  useLetters,
+  stopLetters,
+} from "./checkLetters";
 import { eventFees } from "../desktop/eventFees.cjs";
 import { inRub } from "../desktop/exchange.cjs";
 import { point } from "../desktop/places.cjs";
@@ -61,6 +76,7 @@ import {
   db,
   patch,
   change,
+  addRanked,
   addResults,
   day,
   pretty,
@@ -127,6 +143,7 @@ const formats = {
     "Научные школы",
     "Экспедиции",
     "Академические обмены",
+    "Стипендии",
   ],
 };
 export const regions = () => [
@@ -136,15 +153,21 @@ export const regions = () => [
     ),
   ),
 ];
-export function Explore({ group }: { group: Kind }) {
+export function Explore({
+  group,
+  visitors = false,
+}: {
+  group: Kind;
+  visitors?: boolean;
+}) {
   const { run, busy, toast, go, open, firstSearch } = useUI();
   React.useEffect(() => {
-    if (group === "events" && firstSearch?.current && !busy) {
+    if (group === "events" && !visitors && firstSearch?.current && !busy) {
       firstSearch.current = false;
       start();
     }
-  }, [group, firstSearch, busy]);
-  const [view, setView] = useState("matching");
+  }, [group, visitors, firstSearch, busy]);
+  const [view, setView] = useState(visitors ? "all" : "matching");
   const filters = React.useRef<HTMLDivElement>(null);
   const filterButton = React.useRef<HTMLButtonElement>(null);
   const filterId = React.useId();
@@ -166,7 +189,17 @@ export function Explore({ group }: { group: Kind }) {
     return () => window.removeEventListener("keydown", key, true);
   }, []);
 
-  const saved = db.criteria[group] || {};
+  const criteriaKey = visitors ? "visits" : group;
+  const saved =
+    db.criteria[criteriaKey] ||
+    (visitors
+      ? {
+          countries: db.criteria.events?.countries,
+          period: db.criteria.events?.period,
+          from: db.criteria.events?.from,
+          to: db.criteria.events?.to,
+        }
+      : {});
   const year = new Date().getFullYear() + 1;
   const preset = saved.period || (saved.from || saved.to ? "custom" : "12");
   const now = new Date(),
@@ -197,9 +230,16 @@ export function Explore({ group }: { group: Kind }) {
   ];
   const [base, setBase] = useState("");
   const [rank, setRank] = useState("");
+  const [rankState, setRankState] = useState("");
   const criteria = {
     ...saved,
-    ...(group === "events" ? { ieee: base.startsWith("IEEE"), rank } : {}),
+    ...(group === "events"
+      ? {
+          visitors,
+          ieee: !visitors && base.startsWith("IEEE"),
+          rank: visitors ? "" : rank,
+        }
+      : {}),
     ...dates,
     countries: saved.countries || ["RU"],
     scope: saved.scope || "Все уровни",
@@ -210,35 +250,129 @@ export function Explore({ group }: { group: Kind }) {
         ? (saved.region ?? region())
         : "",
     extra: group === "events" ? "" : saved.extra,
-    audience: saved.audience ?? db.profile.status ?? "",
-    topics: uniqueTopics(saved.manualTopics ? saved.topics || [] : allTags()),
+    audience: visitors ? "" : (saved.audience ?? db.profile.status ?? ""),
+    topics: visitors
+      ? []
+      : uniqueTopics(saved.manualTopics ? saved.topics || [] : allTags()),
   };
   const update = (key, v) =>
     patch({
       criteria: {
         ...db.criteria,
-        [group]: {
+        [criteriaKey]: {
           ...saved,
           [key]: v,
           ...(key === "topics" ? { manualTopics: !!v } : {}),
         },
       },
     });
+  // A rating selection runs a lightweight directory lookup, not a new web search.
+  const rankQuery =
+    group === "events" && !visitors && view !== "removed" && rank
+      ? JSON.stringify({
+          rank,
+          countries: criteria.countries,
+          from: criteria.from,
+          to: criteria.to,
+          topics: criteria.topics,
+          q: criteria.q || "",
+        })
+      : "";
+  React.useEffect(() => {
+    if (!rankQuery) {
+      setRankState("");
+      return;
+    }
+    const input = JSON.parse(rankQuery);
+    if (!input.from || !input.to || input.from > input.to) {
+      setRankState("");
+      return;
+    }
+    let current = true;
+    setRankState("Сверяю рейтинг…");
+    const timer = setTimeout(() => {
+      api
+        .rankEvents(input)
+        .then((rows) => {
+          if (!current) return;
+          addRanked(rows, input);
+          setRankState("");
+        })
+        .catch(() => {
+          if (current)
+            setRankState(
+              "CCF DDL недоступен. Показаны сохранённые результаты.",
+            );
+        });
+    }, 220);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [rankQuery]);
   const pickedRegions = criteria.region.split(/,\s*/).filter(Boolean);
   const [submission, setSubmission] = useState("active");
   const today = day();
   const [selectedAgency, chooseAgency] = useState("");
   const [selected, pick] = useState("");
+  const [draft, setDraft] = useState("");
+  const [abstractOpen, showAbstract] = useState(false);
+  const derived = abstractTopics(draft.split(/[.!?\n]+/)).slice(0, 10);
+  const [filterName, nameFilter] = useState("");
+  const presets = db.filters?.[criteriaKey] || [];
+  const savePresets = (list: any[]) =>
+    patch({ filters: { ...db.filters, [criteriaKey]: list } });
+  function applyAbstract() {
+    if (!derived.length) return;
+    patch({
+      criteria: {
+        ...db.criteria,
+        [criteriaKey]: {
+          ...saved,
+          q: "",
+          manualTopics: true,
+          topics: derived,
+          focus: [],
+        },
+      },
+    });
+    setDraft("");
+    showAbstract(false);
+    setView("matching");
+  }
 
-  const stored = db.entries.filter((x) => x.group === group);
+  const stored = db.entries.filter(
+    (x) =>
+      x.group === group && (group !== "events" || visitors === forVisitors(x)),
+  );
+  const letters = useLetters();
+  const toCheck =
+    group === "events" && !visitors
+      ? stored.filter(
+          (x) =>
+            !x.dismissed &&
+            /^https?:\/\//i.test(x.source) &&
+            (!(x.end || x.start) || (x.end || x.start) >= today),
+        )
+      : [];
   const entries = stored.filter((x) => {
     if (group === "events" && view === "removed") return x.dismissed;
     if (x.dismissed) return false;
-    if (view === "star") return x.star;
+    if (view === "star") return x.star && ranked(x, rank);
+
     if (view === "all" && group !== "events") return true;
-    if (group === "events" && !eligible(x, criteria.audience)) return false;
+    if (group === "mobility") return fitsMobility(x, criteria);
+    if (group === "events" && !visitors && !eligible(x, criteria.audience))
+      return false;
     if (!x.countryCode && group === "funds") return false;
-    if (!x.countryCode) return !x.source;
+    if (!x.countryCode)
+      return (
+        !x.source &&
+        (!visitors ||
+          !criteria.type ||
+          criteria.type === visitTypes[0] ||
+          visitKind(x) === criteria.type)
+      );
     if (!criteria.countries.includes(x.countryCode)) return false;
     const date = group === "funds" ? x.deadline : x.start || x.deadline;
     if (
@@ -252,6 +386,11 @@ export function Explore({ group }: { group: Kind }) {
         criteria.q?.trim() &&
         ![
           titleSearch(x),
+          visitors && /конгресс[а]? молодых уч[её]ных/i.test(x.title)
+            ? "КМУ"
+            : "",
+          x.kind,
+          x.city,
           x.hostShort,
           x.host,
           x.theme,
@@ -262,10 +401,11 @@ export function Explore({ group }: { group: Kind }) {
         ]
           .join(" ")
           .toLowerCase()
-          .includes(criteria.q.trim().toLowerCase()) &&
+          .replace(/ё/g, "е")
+          .includes(criteria.q.trim().toLowerCase().replace(/ё/g, "е")) &&
         !(
-          db.results.events?.criteria?.q === criteria.q &&
-          db.results.events?.ids.includes(x.id)
+          db.results[criteriaKey]?.criteria?.q === criteria.q &&
+          db.results[criteriaKey]?.ids.includes(x.id)
         )
       )
         return false;
@@ -274,13 +414,44 @@ export function Explore({ group }: { group: Kind }) {
         !x.languages?.toLowerCase().includes(criteria.language)
       )
         return false;
-      if (!supports(x.attendance, criteria.participation) || !ranked(x, rank))
+      if (
+        (criteria.participation &&
+          !authorModes(x).some((m) =>
+            criteria.participation === "remote"
+              ? m !== "очно"
+              : m === criteria.participation,
+          )) ||
+        (!visitors && !ranked(x, rank))
+      )
         return false;
       if (
         criteria.cost &&
-        !/бесплат|без взноса|(?:^|\s)0\s*(?:₽|руб|rub)|free/i.test(x.fees)
+        !(
+          criteria.participation === "remote"
+            ? authorModes(x).filter((m) => m !== "очно")
+            : criteria.participation
+              ? [criteria.participation]
+              : ["", ...authorModes(x)]
+        ).some((m) => tariff(x, m).fee === 0)
       )
         return false;
+      const p = x.proceedings;
+      if (
+        !visitors &&
+        ((saved.material === "book" && !p?.kind) ||
+          (saved.material === "abstract" &&
+            p?.kind?.value !== "Сборник тезисов") ||
+          (saved.material === "paper" && p?.kind?.value !== "Сборник статей") ||
+          (saved.material === "included" &&
+            !(p?.included || p?.price?.value === "Бесплатно")))
+      )
+        return false;
+      if (visitors)
+        return (
+          !criteria.type ||
+          criteria.type === visitTypes[0] ||
+          visitKind(x) === criteria.type
+        );
       const kind = [
         "",
         "Конференция",
@@ -298,15 +469,10 @@ export function Explore({ group }: { group: Kind }) {
     return true;
   });
   const agencies = Array.from(new Set(entries.map(agency)));
-  const filtered = entries
+  const beforeDeadline = entries
     .filter(
       (x) =>
-        group !== "events" ||
-        view === "removed" ||
-        fitsSubmission(x, submission, today),
-    )
-    .filter(
-      (x) =>
+        visitors ||
         !base ||
         (base === "IEEE"
           ? eventCodes(x).includes("IEEE")
@@ -320,6 +486,13 @@ export function Explore({ group }: { group: Kind }) {
         !agencies.includes(selectedAgency) ||
         agency(x) === selectedAgency,
     );
+  const filtered = beforeDeadline.filter(
+    (x) =>
+      group !== "events" ||
+      visitors ||
+      view === "removed" ||
+      fitsSubmission(x, submission, today),
+  );
   const byTopic =
     group === "events" && (view === "related" || view === "matching");
   const focus = (saved.focus || []).filter((t) => criteria.topics.includes(t));
@@ -359,7 +532,8 @@ export function Explore({ group }: { group: Kind }) {
     }
     filters.current?.hidePopover();
     filterButton.current?.closest(".scroll")?.scrollTo({ top: 0 });
-    if (view !== "all" && view !== "related") setView("matching");
+    if (visitors) setView("all");
+    else if (!["all", "related"].includes(view)) setView("matching");
     chooseAgency("");
     pick("");
 
@@ -367,7 +541,7 @@ export function Explore({ group }: { group: Kind }) {
       "search",
       {
         group,
-        раздел: sections[group],
+        раздел: visitors ? "Мероприятия" : sections[group],
         ...criteria,
         ...(group === "funds"
           ? {
@@ -416,9 +590,20 @@ export function Explore({ group }: { group: Kind }) {
               group === "funds"
                 ? "Тема проекта или название конкурса"
                 : group === "events"
-                  ? "Тема, название конференции или аннотация"
-                  : "Тема стажировки, метод или лаборатория"
+                  ? visitors
+                    ? "Поиск событий"
+                    : "Тема или название конференции"
+                  : "Обмен, стажировка, вуз или город"
             }
+            onPaste={(e) => {
+              const s = e.clipboardData.getData("text");
+              if (group === "events" && !visitors && s.trim().length > 180) {
+                e.preventDefault();
+                setDraft(s);
+                showAbstract(true);
+                filters.current?.showPopover();
+              }
+            }}
             value={saved.q || ""}
             onChange={(e) => update("q", e.target.value)}
             onKeyDown={(e) => {
@@ -459,7 +644,7 @@ export function Explore({ group }: { group: Kind }) {
             {criteria.countries.length > 1
               ? " +" + (criteria.countries.length - 1)
               : ""}{" "}
-            · {periodLabel} · {topicSummary}
+            · {periodLabel} {!visitors && " · " + topicSummary}
           </span>
           <ChevronDown />
         </button>
@@ -488,27 +673,147 @@ export function Explore({ group }: { group: Kind }) {
               <X />
             </Button>
           </div>
-          <div className="grid grid-cols-3 gap-3">
+          <details className="requirements">
+            <summary>
+              Мои фильтры{presets.length ? " · " + presets.length : ""}
+            </summary>
+            {presets.map((f) => (
+              <div key={f.name} className="row">
+                <Button
+                  className="grow truncate justify-start"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    patch({
+                      criteria: { ...db.criteria, [criteriaKey]: f.value },
+                    });
+                    setBase(f.base || "");
+                    setRank(f.rank || "");
+                    setSubmission(f.submission || "active");
+                    setView(f.view || (visitors ? "all" : "matching"));
+                    chooseAgency(f.agency || "");
+                    nameFilter(f.name);
+                    filters.current?.hidePopover();
+                  }}
+                >
+                  {f.name}
+                </Button>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label={"Удалить фильтр " + f.name}
+                  onClick={() =>
+                    savePresets(presets.filter((v) => v.name !== f.name))
+                  }
+                >
+                  <X />
+                </Button>
+              </div>
+            ))}
+            <div className="row">
+              <input
+                aria-label="Название фильтра"
+                placeholder="Название фильтра"
+                className="min-w-0 grow"
+                maxLength={45}
+                value={filterName}
+                onChange={(e) => nameFilter(e.target.value)}
+              />
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!filterName.trim()}
+                onClick={() => {
+                  const name = filterName.trim();
+                  savePresets([
+                    {
+                      name,
+                      value: saved,
+                      base,
+                      rank,
+                      submission,
+                      view,
+                      agency: selectedAgency,
+                    },
+                    ...presets.filter((f) => f.name !== name),
+                  ]);
+                  nameFilter("");
+                }}
+              >
+                {presets.some((f) => f.name === filterName.trim())
+                  ? "Обновить фильтр"
+                  : "Сохранить фильтр"}
+              </Button>
+            </div>
+          </details>
+          {group === "events" && !visitors && (
+            <details
+              className="requirements"
+              open={abstractOpen}
+              onToggle={(e) => showAbstract(e.currentTarget.open)}
+            >
+              <summary>По аннотации</summary>
+              <div className="flex flex-col gap-2 mt-2">
+                <textarea
+                  aria-label="Аннотация для подбора"
+                  placeholder="Вставьте аннотацию статьи"
+                  value={draft}
+                  rows={4}
+                  onChange={(e) => setDraft(e.target.value)}
+                />
+                {draft.trim() && (
+                  <div className="flex flex-wrap gap-1">
+                    {derived.length ? (
+                      derived.map((t) => (
+                        <Badge key={t} variant="secondary">
+                          {t}
+                        </Badge>
+                      ))
+                    ) : (
+                      <small>Совпадений нет. Добавьте темы вручную.</small>
+                    )}
+                  </div>
+                )}
+                <div className="row">
+                  <small className="grow">В поиск попадут только темы</small>
+                  <Button
+                    size="sm"
+                    disabled={!derived.length}
+                    onClick={applyAbstract}
+                  >
+                    Применить темы
+                  </Button>
+                </div>
+              </div>
+            </details>
+          )}
+          <div
+            className={
+              visitors ? "grid grid-cols-2 gap-3" : "grid grid-cols-3 gap-3"
+            }
+          >
             <Field
               label="Формат"
-              options={formats[group]}
+              options={visitors ? visitTypes : formats[group]}
               value={saved.type}
               on={(v) => update("type", v)}
             />
-            <Field
-              label="Участник"
-              options={[
-                [
-                  "profile",
-                  "Мой профиль" +
-                    (db.profile.status ? " · " + db.profile.status : ""),
-                ],
-                ["", "Любой статус"],
-                ...roles,
-              ]}
-              value={saved.audience ?? "profile"}
-              on={(v) => update("audience", v === "profile" ? undefined : v)}
-            />
+            {!visitors && (
+              <Field
+                label="Участник"
+                options={[
+                  [
+                    "profile",
+                    "Мой профиль" +
+                      (db.profile.status ? " · " + db.profile.status : ""),
+                  ],
+                  ["", "Любой статус"],
+                  ...roles,
+                ]}
+                value={saved.audience ?? "profile"}
+                on={(v) => update("audience", v === "profile" ? undefined : v)}
+              />
+            )}
             <Field
               label="Период"
               value={preset}
@@ -641,8 +946,8 @@ export function Explore({ group }: { group: Kind }) {
               />
             )}
           </div>
-          {group === "events" && (
-            <div className="grid grid-cols-3 gap-3">
+          {group === "events" && !visitors && (
+            <div className="grid grid-cols-2 gap-3">
               <Field
                 label="Участие"
                 options={[
@@ -650,6 +955,7 @@ export function Explore({ group }: { group: Kind }) {
                   ["очно", "Очное"],
                   ["онлайн", "Онлайн"],
                   ["заочно", "Заочное"],
+                  ["remote", "Без поездки"],
                 ]}
                 value={saved.participation}
                 on={(v) => update("participation", v)}
@@ -673,31 +979,45 @@ export function Explore({ group }: { group: Kind }) {
                 value={saved.cost}
                 on={(v) => update("cost", v)}
               />
+              <Field
+                label="Публикация"
+                options={[
+                  ["", "Любая"],
+                  ["book", "Есть сборник"],
+                  ["abstract", "Сборник тезисов"],
+                  ["paper", "Сборник статей"],
+                  ["included", "Без доплаты"],
+                ]}
+                value={saved.material}
+                on={(v) => update("material", v)}
+              />
             </div>
           )}
-          <div>
-            <div className="row">
-              <h4>Темы поиска · {topicCount}</h4>
-              <button
-                className="textlink ml-auto"
-                disabled={!topicCount}
-                onClick={() => update("topics", [])}
-              >
-                Убрать все
-              </button>
-              <button
-                className="textlink"
-                onClick={() => update("topics", undefined)}
-              >
-                Из профиля
-              </button>
+          {!visitors && (
+            <div>
+              <div className="row">
+                <h4>Темы поиска · {topicCount}</h4>
+                <button
+                  className="textlink ml-auto"
+                  disabled={!topicCount}
+                  onClick={() => update("topics", [])}
+                >
+                  Убрать все
+                </button>
+                <button
+                  className="textlink"
+                  onClick={() => update("topics", undefined)}
+                >
+                  Из профиля
+                </button>
+              </div>
+              <Tags
+                compact
+                values={criteria.topics}
+                on={(v) => update("topics", uniqueTopics(v))}
+              />
             </div>
-            <Tags
-              compact
-              values={criteria.topics}
-              on={(v) => update("topics", uniqueTopics(v))}
-            />
-          </div>
+          )}
           {group === "events" && topicCount > 1 && (
             <Collapsible>
               <CollapsibleTrigger asChild>
@@ -736,6 +1056,21 @@ export function Explore({ group }: { group: Kind }) {
               </CollapsibleContent>
             </Collapsible>
           )}
+          {toCheck.length > 0 && (
+            <button
+              type="button"
+              className="textlink"
+              disabled={!!letters || !!busy}
+              title="Все предстоящие мероприятия в каталоге"
+              onClick={() => {
+                filters.current?.hidePopover();
+                void checkLetters(toCheck, toast);
+              }}
+            >
+              <RefreshCw />
+              Сверить публикации · {toCheck.length}
+            </button>
+          )}
           <div className="filterBottom">
             <Button
               variant="secondary"
@@ -750,12 +1085,31 @@ export function Explore({ group }: { group: Kind }) {
           </div>
         </div>
       </section>
-      {group !== "events" && !db.settings.engine && (
+      {group === "events" && letters && (
+        <div className="row" role="status">
+          <small>
+            Публикации · {letters.done} из {letters.total}
+          </small>
+          <progress
+            className="min-w-0 grow"
+            value={letters.done}
+            max={letters.total}
+          />
+          <button
+            className="textlink"
+            disabled={letters.stopped}
+            onClick={stopLetters}
+          >
+            {letters.stopped ? "Остановка…" : "Остановить"}
+          </button>
+        </div>
+      )}
+      {group === "funds" && !db.settings.engine && (
         <button className="notice" onClick={() => go("settings")}>
           Подключите ChatGPT или Qwen для поиска <ChevronRight />
         </button>
       )}
-      <div className="row resultHeading">
+      <div className={"row resultHeading" + (visitors ? " visitsBar" : "")}>
         {group === "events" ? (
           <ToggleGroup
             className="eventViews"
@@ -769,8 +1123,12 @@ export function Explore({ group }: { group: Kind }) {
               }
             }}
           >
-            <ToggleGroupItem value="matching">Для меня</ToggleGroupItem>
-            <ToggleGroupItem value="related">Смежные</ToggleGroupItem>
+            {!visitors && (
+              <ToggleGroupItem value="matching">Для меня</ToggleGroupItem>
+            )}
+            {!visitors && (
+              <ToggleGroupItem value="related">Смежные</ToggleGroupItem>
+            )}
             <ToggleGroupItem value="all">Все</ToggleGroupItem>
             <ToggleGroupItem value="star" aria-label="Избранное">
               <Bookmark />
@@ -798,7 +1156,39 @@ export function Explore({ group }: { group: Kind }) {
           </select>
         )}
         <Badge variant="secondary">{shown.length}</Badge>
-        {group === "events" && view !== "removed" && (
+        {visitors && view === "all" && (
+          <Button
+            variant={saved.q === "КМУ" ? "secondary" : "outline"}
+            size="sm"
+            onClick={() =>
+              patch({
+                criteria: {
+                  ...db.criteria,
+                  visits: {
+                    ...saved,
+                    q: saved.q === "КМУ" ? "" : "КМУ",
+                    type: visitTypes[0],
+                  },
+                },
+              })
+            }
+          >
+            КМУ и спутники
+          </Button>
+        )}
+        {visitors && view === "all" && (
+          <select
+            className="agencySelect"
+            aria-label="Вид мероприятия"
+            value={saved.type || visitTypes[0]}
+            onChange={(e) => update("type", e.target.value)}
+          >
+            {visitTypes.map((t) => (
+              <option key={t}>{t}</option>
+            ))}
+          </select>
+        )}
+        {group === "events" && !visitors && view !== "removed" && (
           <div className="eventFilters">
             <select
               aria-label="Срок подачи"
@@ -812,37 +1202,41 @@ export function Explore({ group }: { group: Kind }) {
               <option value="unknown">Срок неизвестен</option>
               <option value="all">Все сроки</option>
             </select>
-            <select
-              aria-label="Индексация"
-              className="agencySelect"
-              value={base}
-              onChange={(e) => setBase(e.target.value)}
-            >
-              <option value="">Все издания</option>
-              {[
-                "РИНЦ",
-                "ВАК",
-                "Scopus",
-                "Web of Science",
-                "IEEE",
-                "IEEE Xplore",
-                "EI",
-              ].map((n) => (
-                <option key={n}>{n}</option>
-              ))}
-            </select>
-            <select
-              className="agencySelect"
-              aria-label="Рейтинг конференций"
-              value={rank}
-              onChange={(e) => setRank(e.target.value)}
-            >
-              <option value="">Рейтинг</option>
-              <option value="top">A* и A</option>
-              <option value="A*">CORE A*</option>
-              <option value="A">CORE A</option>
-              <option value="ccfA">CCF A</option>
-            </select>
+            {!visitors && (
+              <select
+                aria-label="Индексация"
+                className="agencySelect"
+                value={base}
+                onChange={(e) => setBase(e.target.value)}
+              >
+                <option value="">Все издания</option>
+                {[
+                  "РИНЦ",
+                  "ВАК",
+                  "Scopus",
+                  "Web of Science",
+                  "IEEE",
+                  "IEEE Xplore",
+                  "EI",
+                ].map((n) => (
+                  <option key={n}>{n}</option>
+                ))}
+              </select>
+            )}
+            {!visitors && (
+              <select
+                className="agencySelect"
+                aria-label="Рейтинг конференций"
+                value={rank}
+                onChange={(e) => setRank(e.target.value)}
+              >
+                <option value="">Рейтинг</option>
+                <option value="top">A* и A</option>
+                <option value="A*">CORE A*</option>
+                <option value="A">CORE A</option>
+                <option value="ccfA">CCF A</option>
+              </select>
+            )}
             <select
               className="agencySelect"
               aria-label="Участие в результатах"
@@ -850,11 +1244,22 @@ export function Explore({ group }: { group: Kind }) {
               onChange={(e) => update("participation", e.target.value)}
             >
               <option value="">Участие</option>
+              <option value="remote">Без поездки</option>
               <option value="заочно">Заочно</option>
               <option value="очно">Очно</option>
               <option value="онлайн">Онлайн</option>
             </select>
           </div>
+        )}
+        {group === "mobility" && view === "matching" && (
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={!!saved.datedOnly}
+              onChange={(e) => update("datedOnly", e.target.checked)}
+            />
+            Только с известным сроком
+          </label>
         )}
         {group === "funds" && agencies.length > 1 && (
           <select
@@ -870,6 +1275,9 @@ export function Explore({ group }: { group: Kind }) {
           </select>
         )}
       </div>
+      {group === "events" && !visitors && rank && rankState && (
+        <small role="status">{rankState}</small>
+      )}
       {group === "funds" && current ? (
         <div className="fundSplit">
           <Rows
@@ -924,6 +1332,20 @@ export function Explore({ group }: { group: Kind }) {
               <button className="textlink" onClick={() => setView("all")}>
                 Показать все по этим фильтрам · {filtered.length}
               </button>
+            ) : group === "events" &&
+              beforeDeadline.length &&
+              !filtered.length ? (
+              <button className="textlink" onClick={() => setSubmission("all")}>
+                Показать все сроки · {beforeDeadline.length}
+              </button>
+            ) : visitors ? (
+              view === "star" ? (
+                "В избранном пока пусто"
+              ) : view === "removed" ? (
+                "Нет удалённых мероприятий"
+              ) : (
+                "По этим фильтрам мероприятий пока нет"
+              )
             ) : view === "removed" ? (
               "Нет удалённых конференций"
             ) : entries.length ? (
@@ -1042,9 +1464,13 @@ function EventMeta({ x }: { x: Entry }) {
     () => eventFees(x.fees, db.exchange, x.countryCode),
     [x.fees, x.countryCode, db.exchange],
   );
+  const mode = participation(authorModes(x).join(" и "));
+  const pub = x.proceedings;
+  const price = publicationPrice(pub, db.exchange, x.countryCode);
   const location = where(x);
   return (
     <small className="searchMeta">
+      {forVisitors(x) && <span className="modeTag">{visitKind(x)}</span>}
       {audienceOf(x).length > 0 && (
         <span className="audienceLabel">{audienceOf(x).join(" · ")}</span>
       )}
@@ -1058,17 +1484,18 @@ function EventMeta({ x }: { x: Entry }) {
           {location}
         </span>
       )}
-      {participation(x.attendance) && (
-        <span className="modeTag">{participation(x.attendance)}</span>
-      )}
+      {mode && <span className="modeTag">{mode}</span>}
       {rankLabel(x) && (
         <span className="rankTag" title="По данным CCF DDL">
           {rankLabel(x)}
         </span>
       )}
-      {brief && (
-        <span className="feeShort" title={hint}>
-          {brief}
+      {(brief || price) && (
+        <span
+          className="feeShort"
+          title={[pub?.price?.quote, hint].filter(Boolean).join("\n")}
+        >
+          {pub?.price ? "Публикация · " + price : brief || "В оргвзносе"}
         </span>
       )}
     </small>
@@ -1151,7 +1578,11 @@ export function Rows({
                     <strong>
                       {x.application?.stage ||
                         listDate(x.start) ||
-                        (x.group === "events" ? "" : x.kind)}
+                        (x.group === "events"
+                          ? ""
+                          : x.group === "mobility" && !x.deadline
+                            ? "Программа"
+                            : x.kind)}
                     </strong>
                     {due && (
                       <small className={due < day() ? "closed" : ""}>
@@ -1344,6 +1775,60 @@ function ShareConference({ item }: { item: Entry }) {
     </>
   );
 }
+function Decision({ x }: { x: Entry }) {
+  const proof = verification(x);
+  const prices = authorModes(x)
+    .map((mode) => ({ mode, ...tariff(x, mode, db.exchange) }))
+    .filter((p) => p.fee != null || p.publication != null);
+  const rub = (n: number) => n.toLocaleString("ru-RU") + " ₽";
+  return (
+    <>
+      {prices.length > 0 && (
+        <details className="requirements">
+          <summary>Стоимость по форматам</summary>
+          {prices.map(({ mode, fee, publication }) => (
+            <div key={mode} className="flex flex-wrap gap-2 py-1 text-sm">
+              <b className="capitalize">{mode}</b>
+              {fee != null && <span>Взнос {rub(fee)}</span>}
+              {publication != null && (
+                <span>
+                  Публикация{" "}
+                  {x.proceedings?.included ? "включена" : rub(publication)}
+                </span>
+              )}
+              {fee != null && publication != null && (
+                <b className="ml-auto">≈ {rub(fee + publication)}</b>
+              )}
+            </div>
+          ))}
+        </details>
+      )}
+      {x.source && (
+        <details className="requirements">
+          <summary>Проверка условий</summary>
+          <div className="flex flex-col gap-2 mt-2">
+            {proof.map(({ label, text }) => (
+              <div key={label} className="text-sm">
+                <b>{label}</b> · {text}
+              </div>
+            ))}
+            <div className="row flex-wrap">
+              <Link url={x.source}>Объявление</Link>
+              {x.modeSource && x.modeSource !== x.source && (
+                <Link url={x.modeSource}>Формат участия</Link>
+              )}
+              {x.references?.slice(0, 5).map((r) => (
+                <Link key={r.url} url={r.url}>
+                  {r.title || "Источник"}
+                </Link>
+              ))}
+            </div>
+          </div>
+        </details>
+      )}
+    </>
+  );
+}
 export function Detail({
   item: x,
   close,
@@ -1356,80 +1841,7 @@ export function Detail({
   const { run, busy, toast } = useUI();
   React.useEffect(() => {
     if (x.group !== "events" || !/^https?:\/\//i.test(x.source)) return;
-    const source = x.source;
-    api
-      .eventFacts({
-        source: source.replace(/^http:/i, "https:"),
-        references: x.references || [],
-      })
-      .then((f) => {
-        const item = db.entries.find((y) => y.id === x.id);
-        if (!item || item.source !== source) return;
-        const update: any = {};
-        if (f.range && f.range[0] === item.start && !item.end)
-          update.end = f.range[1];
-        const due = f.dates?.find((d) => d.label === "Аннотация")?.date;
-        if (due && !item.abstractDue) {
-          update.abstractDue = due;
-          if (!item.deadline) update.deadline = due;
-        }
-        for (const k of [
-          "fees",
-          "languages",
-          "attendance",
-          "indexing",
-          "indexHistory",
-          "xploreStatus",
-          "ieeeRole",
-          "submission",
-          "venue",
-          "email",
-          "location",
-        ])
-          if (
-            f[k] &&
-            (!item[k] ||
-              (k === "fees" && f[k].includes("·") && !item[k].includes("·")))
-          )
-            update[k] = f[k];
-        if (
-          f.location &&
-          item.trip &&
-          !item.trip.plan &&
-          item.trip.location == null &&
-          item.trip.to === (item.city || item.place)
-        )
-          update.trip = { ...item.trip, location: f.location };
-        if (f.indexing)
-          update.indexing = [
-            ...new Set(
-              [item.indexing, f.indexing]
-                .join("\n")
-                .split("\n")
-                .filter(Boolean),
-            ),
-          ].join("\n");
-        if (f.dates?.length)
-          update.dates = [
-            ...new Map(
-              [...(item.dates || []), ...f.dates].map((d) => [
-                d.label + d.date,
-                d,
-              ]),
-            ).values(),
-          ];
-        if (f.references?.length)
-          update.references = [
-            ...new Map(
-              [...(item.references || []), ...f.references].map((r) => [
-                r.url,
-                r,
-              ]),
-            ).values(),
-          ];
-        if (Object.keys(update).length) change(x.id, update);
-      })
-      .catch(() => {});
+    void checkEntry(x);
   }, [x.id, x.source]);
   const a = x.application,
     t = x.trip,
@@ -1438,17 +1850,20 @@ export function Detail({
   const [participate, join] = useState(false);
   const [paper, setPaper] = useState("");
   const event = x.group === "events";
+  const visit = event && forVisitors(x);
+  const program = visit && x.references?.find((r) => r.title === "Программа");
   const focus = db.criteria.events?.focus || [];
   const topics = db.criteria.events?.manualTopics
     ? db.criteria.events.topics || []
     : allTags();
-  const match = event
-    ? affinity(
-        x,
-        topics,
-        focus.filter((t) => topics.includes(t)),
-      )
-    : null;
+  const match =
+    event && !visit
+      ? affinity(
+          x,
+          topics,
+          focus.filter((t) => topics.includes(t)),
+        )
+      : null;
   const requirements = [
     x.submission,
     x.languages,
@@ -1462,15 +1877,22 @@ export function Detail({
     pane?.scrollTo(0, 0);
     pane?.parentElement?.scrollTo(0, 0);
   }, [tab, participate]);
+  const allowed =
+    event && !visit
+      ? authorModes(x).map(
+          (m) => ({ очно: "Очное", онлайн: "Онлайн", заочно: "Заочное" })[m],
+        )
+      : [];
+  const pref = db.criteria.events?.participation;
+  const preferred =
+    allowed.find((mode) =>
+      pref === "remote"
+        ? mode !== "Очное"
+        : mode === { очно: "Очное", онлайн: "Онлайн", заочно: "Заочное" }[pref],
+    ) || allowed[0];
   const [p, set] = useState<any>({
-    role: "Докладчик",
-    format: supports(x.attendance, "очно")
-      ? "Очное"
-      : supports(x.attendance, "онлайн")
-        ? "Онлайн"
-        : supports(x.attendance, "заочно")
-          ? "Заочное"
-          : "Очное",
+    role: visit ? "Участник" : preferred === "Заочное" ? "Автор" : "Докладчик",
+    format: visit ? "Очное" : preferred || "",
     org: db.orgs.find((o) => o.id === db.primary)?.name || "",
     calendar: true,
     trip: false,
@@ -1535,7 +1957,21 @@ export function Detail({
         <>
           {!participate && (
             <>
-              <Facts x={x} />
+              {visit && x.theme && (
+                <p className="text-sm">{x.theme.slice(0, 260)}</p>
+              )}
+              <Facts
+                x={
+                  visit
+                    ? {
+                        ...x,
+                        theme: "",
+                        references: x.references?.filter((r) => r !== program),
+                      }
+                    : x
+                }
+              />
+              {event && !visit && <Decision x={x} />}
               {match?.hits.length > 0 && (
                 <div className="matchLine">
                   <span>Совпадение</span>
@@ -1548,7 +1984,10 @@ export function Detail({
               )}
               {event && x.submission && <strong>{x.submission}</strong>}
               <div className="row flex-wrap">
-                <Link url={x.source}>Первоисточник</Link>
+                <Link url={x.source}>
+                  {visit ? "Сайт мероприятия" : "Первоисточник"}
+                </Link>
+                {program && <Link url={program.url}>Программа</Link>}
                 {x.place && (
                   <Link
                     url={
@@ -1558,7 +1997,9 @@ export function Detail({
                     На карте
                   </Link>
                 )}
-                <Link url={x.apply}>Форма подачи</Link>
+                <Link url={x.apply}>
+                  {visit ? "Регистрация" : "Форма подачи"}
+                </Link>
                 <button
                   className="plain ml-auto"
                   onClick={() => change(x.id, { star: !x.star })}
@@ -1568,10 +2009,12 @@ export function Detail({
                 </button>
               </div>
               <div className="row flex-wrap decisionBar">
-                <Button onClick={() => (a ? select("Заявка") : join(true))}>
-                  {a ? "Моя заявка" : "Подготовить заявку"}
-                  <ArrowRight data-icon="inline-end" />
-                </Button>
+                {(!visit || a) && (
+                  <Button onClick={() => (a ? select("Заявка") : join(true))}>
+                    {a ? "Моя заявка" : "Подготовить заявку"}
+                    <ArrowRight data-icon="inline-end" />
+                  </Button>
+                )}
                 {dated && (
                   <button
                     onClick={() => change(x.id, { calendar: !x.calendar })}
@@ -1586,7 +2029,12 @@ export function Detail({
                     Подобрать тему
                   </button>
                 ) : (
-                  !t && (
+                  !t &&
+                  (!event ||
+                    visit ||
+                    !allowed.length ||
+                    allowed.includes("Очное")) &&
+                  !/Заочное|Онлайн/.test(a?.role || "") && (
                     <button onClick={scheduleTrip}>
                       <Plane />
                       Спланировать поездку
@@ -1622,20 +2070,51 @@ export function Detail({
                 </Button>
                 <h3>Подготовка заявки</h3>
               </div>
-              {event && <ApplicationGuide x={x} lines={requirements} />}
+              {event && !visit && (
+                <ApplicationGuide x={x} lines={requirements} />
+              )}
               {!fund && (
                 <div className="grid grid-cols-2 gap-2">
                   <Field
                     label="Категория"
-                    options={["Докладчик", "Слушатель", "Участник"]}
+                    options={
+                      visit
+                        ? ["Участник", "Слушатель", "Экспонент"]
+                        : p.format === "Заочное"
+                          ? ["Автор"]
+                          : ["Докладчик", "Слушатель", "Участник"]
+                    }
                     value={p.role}
                     on={(role) => set({ ...p, role })}
                   />
                   <Field
                     label="Участие"
-                    options={["Очное", "Онлайн", "Заочное"]}
+                    options={
+                      visit
+                        ? ["Очное", "Онлайн"]
+                        : allowed.length
+                          ? allowed
+                          : [
+                              ["", "Уточнить формат"],
+                              "Очное",
+                              "Онлайн",
+                              "Заочное",
+                            ]
+                    }
                     value={p.format}
-                    on={(format) => set({ ...p, format })}
+                    on={(format) =>
+                      set({
+                        ...p,
+                        format,
+                        role:
+                          format === "Заочное"
+                            ? "Автор"
+                            : p.role === "Автор"
+                              ? "Докладчик"
+                              : p.role,
+                        trip: format === "Очное" && p.trip,
+                      })
+                    }
                   />
                 </div>
               )}
@@ -1678,7 +2157,9 @@ export function Detail({
                       org: p.org,
                       stage: stages[0],
                       author: db.profile.name || "",
-                      role: fund ? "Заявитель" : p.role + " · " + p.format,
+                      role: fund
+                        ? "Заявитель"
+                        : [p.role, p.format].filter(Boolean).join(" · "),
                     },
                     calendar: x.calendar || (dated && p.calendar),
                   });
@@ -2255,6 +2736,26 @@ function TripEditor({
     .map((l) => options.find((o) => o.leg === l && selected(o)))
     .filter(Boolean);
   const costed = chosen.filter((o) => o.amount && !o.stale);
+  const rates = forVisitors(x) ? {} : tariff(x, "очно", db.exchange);
+  const budget = { ...t.expenses };
+  for (const [k, v] of Object.entries({
+    Взнос: rates.fee,
+    Публикация: rates.publication,
+  })) {
+    if (budget[k] == null && v != null) budget[k] = String(v);
+  }
+  for (const [name, hotel] of [
+    ["Проезд", false],
+    ["Проживание", true],
+  ] as const) {
+    const pick = costed.filter((o) => (o.leg === "hotel") === hotel);
+    if (
+      budget[name] == null &&
+      pick.length &&
+      pick.every((o) => !o.currency || o.currency === "RUB")
+    )
+      budget[name] = String(pick.reduce((s, o) => s + Number(o.amount), 0));
+  }
   const estimate = costed.some((o) => o.estimate);
 
   const outbound = chosen.find((o) => o.leg === "out"),
@@ -2757,7 +3258,7 @@ function TripEditor({
                 <div className="tripTotal grow">
                   {costed.length
                     ? (costed.length === legs.length
-                        ? "Итого"
+                        ? "Поездка"
                         : "С ценой " + costed.length + " из " + legs.length) +
                       " · " +
                       (estimate ? "≈ " : "от ") +
@@ -3235,10 +3736,16 @@ function TripEditor({
         </div>
       )}
       <details className="requirements">
-        <summary>Расходы и экспорт</summary>
+        <summary>
+          Расходы и экспорт · учтено{" "}
+          {Object.values(budget)
+            .reduce<number>((s, v) => s + Number(v), 0)
+            .toLocaleString("ru-RU")}{" "}
+          ₽
+        </summary>
         <h3>
           Моя смета ·{" "}
-          {Object.values(t.expenses ?? {})
+          {Object.values(budget)
             .reduce<number>((s, x) => s + Number(x), 0)
             .toLocaleString("ru-RU")}{" "}
           ₽
@@ -3248,6 +3755,7 @@ function TripEditor({
             "Проезд",
             "Проживание",
             "Взнос",
+            "Публикация",
             "Трансфер",
             "Суточные",
             "Другое",
@@ -3257,7 +3765,7 @@ function TripEditor({
               label={k}
               type="number"
               min="0"
-              value={t.expenses?.[k]}
+              value={budget[k]}
               on={(v) => setT("expenses", { ...t.expenses, [k]: v })}
             />
           ))}
@@ -3268,7 +3776,7 @@ function TripEditor({
               ext: "csv",
               text:
                 "\uFEFFСтатья;Сумма в рублях\n" +
-                Object.entries(t.expenses ?? {})
+                Object.entries(budget)
                   .map(([k, v]) => k + ";" + Number(v))
                   .join("\n"),
             })

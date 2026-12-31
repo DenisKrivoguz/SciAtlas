@@ -425,6 +425,12 @@ async function retrieve(job, input, signal, refine) {
         ).map((q) => q + " " + yr),
       );
   }
+  if (input.group === "mobility")
+    queries.splice(
+      0,
+      queries.length,
+      ...require("./mobility.cjs").queries(job, input),
+    );
   const sources = job.urls.map((u) =>
     u === rnf && input.from < new Date().toLocaleDateString("sv-SE")
       ? "https://rscf.ru/contests/"
@@ -475,6 +481,19 @@ async function retrieve(job, input, signal, refine) {
   return out;
 }
 function eligible(row, job, input) {
+  if (input.group === "mobility")
+    return (
+      row.countryCode === job.code &&
+      candidateURL(row.source) &&
+      require("./mobility.cjs").fitsMobility(row, input) &&
+      !!(
+        row.start ||
+        row.deadline ||
+        /лаборатор|exchange|обмен|стажиров|internship/i.test(
+          [row.title, row.kind].join(" "),
+        )
+      )
+    );
   if (input.group === "events" && row.source && !candidateURL(row.source))
     return false;
   if (
@@ -512,10 +531,7 @@ function eligible(row, job, input) {
     return false;
   const date =
     input.group === "funds" ? row.deadline : row.start || row.deadline;
-  if (!date)
-    return (
-      input.group === "mobility" && input.type === "Принимающие лаборатории"
-    );
+  if (!date) return false;
   return (
     (!input.from ||
       (input.group === "events" ? row.end || date : date) >= input.from) &&
@@ -613,6 +629,7 @@ function details(body) {
     dates: parsed.dates,
     languages,
     attendance: parsed.attendance,
+    proceedings: parsed.proceedings,
     fees: parsed.fees || fees,
     indexing: parsed.indexing,
     indexHistory: parsed.indexHistory,
@@ -782,6 +799,14 @@ async function calendarPages(base, input, signal, read, accept) {
   }
 }
 async function supplements(input, signal, emit = () => {}, missed = []) {
+  if (input.group === "mobility")
+    return require("./mobility.cjs").discover(
+      input,
+      signal,
+      page,
+      emit,
+      missed,
+    );
   if (input.group === "funds")
     return require("./funds.cjs").fundCalls(
       input,
@@ -889,6 +914,7 @@ async function supplements(input, signal, emit = () => {}, missed = []) {
   return acc;
 }
 module.exports = {
+  page,
   rss,
   plan,
   annualJobs,

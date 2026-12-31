@@ -85,6 +85,7 @@ function clean(data, allowed, direct = false) {
       delete row.coreRank;
       delete row.ccfRank;
     }
+    if (direct && item.proceedings) row.proceedings = item.proceedings;
     row.source = url(row.source);
     row.apply = url(row.apply);
     if (
@@ -132,6 +133,17 @@ const actions = {
 // Do not queue an entire country's catalogue behind a page or a local model.
 // Send every new batch first. Detail workers send changed records only.
 async function directStream(input, signal, items, unavailable, progress) {
+  if (input.group === "events" && input.visitors) {
+    const result = await run(
+      { mode: "search", settings: {}, input },
+      signal,
+      (m) => {
+        if (m?.items) progress(m);
+      },
+    );
+    items.push(...result.items);
+    return;
+  }
   const deferred = [],
     seen = new Set();
   let enriching = Promise.resolve(),
@@ -164,7 +176,10 @@ async function directStream(input, signal, items, unavailable, progress) {
       (rows) => {
         const batch = clean(
           {
-            items: adapt({ items: rows }, input, { code: "RU" }),
+            items:
+              input.group === "mobility"
+                ? rows
+                : adapt({ items: rows }, input, { code: "RU" }),
           },
           undefined,
           true,
@@ -190,6 +205,30 @@ async function directStream(input, signal, items, unavailable, progress) {
 }
 async function run(task, signal, progress) {
   const { mode, settings, input } = task;
+  if (mode === "search" && input.group === "events" && input.visitors) {
+    const items = [];
+    progress("Проверяю программы мероприятий");
+    const missed = await require("./visits.cjs").discover(
+      input,
+      signal,
+      (rows) => {
+        const batch = clean({ items: rows }, undefined, true).filter(
+          (x) => x.start,
+        );
+        if (!batch.length) return;
+        items.push(...batch);
+        progress({
+          group: "events",
+          criteria: input,
+          items: batch,
+          incremental: true,
+        });
+      },
+      search,
+    );
+    signal.throwIfAborted();
+    return { items, missed };
+  }
   if (mode === "trip" && !input.assistant) {
     progress("Проверяю расписание, цены билетов и наличие номеров");
     const options = await require("./travel.cjs").find(input, signal, progress);
@@ -203,7 +242,8 @@ async function run(task, signal, progress) {
     ["", "Все уровни", "Федеральные"].includes(input.scope || "") &&
     !input.extra?.trim();
   const catalog =
-    mode === "search" && (input.group === "events" || directFunds);
+    mode === "search" &&
+    (input.group === "events" || input.group === "mobility" || directFunds);
   if (
     catalog &&
     !(settings.engine === "codex"
@@ -211,9 +251,11 @@ async function run(task, signal, progress) {
       : settings.engine === "qwen" && runtime.ready())
   ) {
     progress(
-      directFunds
-        ? "Проверяю Минобрнауки, РНФ и РГО"
-        : "Проверяю сайты организаторов",
+      input.group === "mobility"
+        ? "Проверяю программы обмена и стажировки"
+        : directFunds
+          ? "Проверяю Минобрнауки, РНФ и РГО"
+          : "Проверяю сайты организаторов",
     );
     const items = [],
       unavailable = [];
@@ -475,6 +517,9 @@ async function once(
         "). Исключи другие страны. Ищи в группе: " +
         job.guide +
         " Для событий проверяй первоисточники. Исключи Zhihu, TripAdvisor, форумы вопросов и ответов и туристические обзоры. Достаточно совпадения хотя бы с одной темой. Для финансирования отбирай по дате окончания приема (заполняй deadline), для мероприятий по дате начала. Включай архивные конкурсы, если их дедлайн попадает в явно запрошенный прошлый период. Не заполняй сроки предположениями. Регион для грантов включает федеральные программы, открытые этому региону."
+      : "") +
+    (mode === "search" && input.group === "mobility"
+      ? " Отдельно проверяй международные отделы вузов, программы для сотрудников и студентов, срок и доступность для иностранцев. Укажи вуз отправителя и ограничения по статусу в eligibility. Без подтверждения не называй программу открытым набором. "
       : "") +
     (mode === "search" && input.group === "events"
       ? " Формат участия бери из условий. Различай очно, онлайн и заочно. Заочно означает публикацию без выступления. При обязательном докладе исключи заочно. Онлайн-регистрация не означает онлайн-доклад. Для каждого события сохрани title на исходном языке. В дополнительные поля translationRu и translationEn помести переводы заголовка на русский и английский, не меняй год и аббревиатуру. Укажи только город в city на русском и общепринятое сокращение учреждения в organizerShort. Не выдумывай аббревиатуру."
@@ -775,15 +820,40 @@ function merge(items, incoming) {
           .filter(Boolean),
       ),
     ];
+    const publishing = require("./proceedings.cjs").mergeProceedings(
+      found.proceedings,
+      row.proceedings,
+    );
     const links = [...(found.references || []), ...(row.references || [])];
     if (found.source !== row.source && found.source)
       links.push({ title: "Дополнительный источник", url: found.source });
     for (const [k, v] of Object.entries(row))
       if (v && (!Array.isArray(v) || v.length)) found[k] = v;
+    if (publishing) found.proceedings = publishing;
     if (codes.length) found.indexing = codes.join("\n");
     found.references = [
       ...new Map(links.map((l) => [l.url, l])).values(),
     ].filter((l) => l.url !== found.source);
   }
 }
-module.exports = { directStream, merge, run, cli, status, clean, parse, url };
+
+async function rankEvents(input) {
+  const request = { ...input, group: "events" };
+  const rows = await require("./calls.cjs").rankedCalls(request);
+  return clean(
+    { items: adapt({ items: rows }, request, { code: "" }) },
+    undefined,
+    true,
+  );
+}
+module.exports = {
+  rankEvents,
+  directStream,
+  merge,
+  run,
+  cli,
+  status,
+  clean,
+  parse,
+  url,
+};

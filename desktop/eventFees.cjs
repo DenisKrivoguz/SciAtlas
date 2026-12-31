@@ -84,6 +84,14 @@ function parseFees(text, country) {
   }
   return out;
 }
+function feeMode(line) {
+  const modes = [
+    /(?:^|[^а-я])очн[а-я]*|\bin.person\b/i.test(line) && "Очно",
+    /заочн/i.test(line) && "Заочно",
+    /онлайн|дистанционн|\bonline\b/i.test(line) && "Онлайн",
+  ].filter(Boolean);
+  return modes.length === 1 ? modes[0] : "";
+}
 function role(line) {
   const text = line.split(/\s+[·—]\s+|:\s+/)[0].replace(/^для /i, "");
   if (
@@ -92,6 +100,8 @@ function role(line) {
     )
   )
     return "";
+  if (/^участники конференции$/i.test(text)) return "Участие";
+  if (/^аспиранты$/i.test(text)) return "Аспиранты";
   if (/таможенн/i.test(text)) return "РФ и ТС";
   if (/граждан россии/i.test(text)) return "РФ";
   if (/студент|аспирант|student/i.test(text)) return "Студенты";
@@ -99,6 +109,7 @@ function role(line) {
     return "Слушатели";
   if (/без членств|non.member/i.test(text)) return "Без членства";
   if (/член[ыа]? |комитет|member/i.test(text)) return "Члены";
+  if (feeMode(text)) return feeMode(text);
   if (/автор|стать[ия]|докладчик|author/i.test(text)) return "Авторы";
   if (/групп/i.test(text)) return "Группы";
   return text !== line && text.length < 22 && !parseFees(text).length
@@ -177,6 +188,13 @@ function eventFees(raw = "", fx, country) {
   ]
     .filter(Boolean)
     .join("\n\n");
-  return { rows, brief: rows[0]?.price || "", hint };
+  const first = rows[0];
+  return {
+    rows,
+    brief: first
+      ? (feeMode(first.label) ? first.label + " · " : "") + first.price
+      : "",
+    hint,
+  };
 }
-module.exports = { eventFees, parseFees, amount, currency };
+module.exports = { eventFees, parseFees, amount, currency, feeMode };

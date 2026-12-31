@@ -1,3 +1,6 @@
+import { mergeProceedings } from "../desktop/proceedings.cjs";
+import { reconcileTrack } from "./submission";
+import { forVisitors } from "../desktop/eventPurpose.cjs";
 import { expanded } from "../desktop/participation.cjs";
 import { eligible } from "../desktop/audience.cjs";
 import { publication } from "../desktop/publication.cjs";
@@ -28,6 +31,8 @@ export type Entry = {
   group: Kind;
   countryCode?: string;
   attendance?: string;
+  modeQuote?: string;
+  modeSource?: string;
   coreRank?: string;
   ccfRank?: string;
   city?: string;
@@ -65,6 +70,12 @@ export type Entry = {
   terms: string;
   indexing: string;
   fees: string;
+  proceedings?: Partial<
+    Record<
+      "kind" | "price" | "shipping" | "included" | "release",
+      { value: string; quote: string; url: string; unit?: string }
+    >
+  >;
   start: string;
   end: string;
   deadline: string;
@@ -99,6 +110,7 @@ type Workspace = {
   entries: Entry[];
   contacts: any[];
   history: any[];
+  filters?: Record<string, any[]>;
   criteria: any;
   results: any;
   suggestions: any[];
@@ -156,6 +168,7 @@ export async function init() {
     item.indexHistory ||= parsed.indexHistory;
     item.xploreStatus ||= parsed.xploreStatus;
     item.ieeeRole ||= parsed.ieeeRole;
+    Object.assign(item, reconcileTrack(item));
   }
   api.theme(db.settings.theme);
 }
@@ -181,6 +194,7 @@ export function addResults(
   for (const x of items) {
     if (
       group === "events" &&
+      !criteria?.visitors &&
       !relevant(x, criteria?.topics) &&
       !expanded(x, criteria)
     )
@@ -210,6 +224,16 @@ export function addResults(
         y.group === group &&
         (!y.countryCode || !x.countryCode || y.countryCode === x.countryCode) &&
         (same(y) ||
+          (criteria?.visitors &&
+            forVisitors(y) &&
+            x.kind !== "Спутник" &&
+            x.start &&
+            x.start === y.start &&
+            x.source &&
+            y.source &&
+            x.source.replace(/^https?:\/\/(www\.)?|\/$/g, "") ===
+              y.source.replace(/^https?:\/\/(www\.)?|\/$/g, "") &&
+            (!x.city || !y.city || x.city === y.city)) ||
           (group === "events" &&
             !!x.source &&
             y.source === x.source &&
@@ -247,10 +271,22 @@ export function addResults(
           entry[k] = list[i][k];
     if (i >= 0) {
       const previous = list[i];
+      if (group === "events")
+        entry.proceedings = mergeProceedings(
+          previous.proceedings,
+          entry.proceedings,
+        );
       if (
-        ["start", "deadline", "fees", "venue", "abstractDue", "paperDue"].some(
-          (k) => previous[k] && entry[k] && previous[k] !== entry[k],
-        )
+        [
+          "start",
+          "deadline",
+          "fees",
+          "attendance",
+          "indexing",
+          "venue",
+          "abstractDue",
+          "paperDue",
+        ].some((k) => previous[k] && entry[k] && previous[k] !== entry[k])
       ) {
         entry.changed = true;
         entry.read = false;
@@ -284,6 +320,7 @@ export function addResults(
       if (previous.fees?.includes("·") && !entry.fees?.includes("·"))
         entry.fees = previous.fees;
     }
+    if (group === "events") Object.assign(entry, reconcileTrack(entry));
     if (i >= 0) list[i] = entry;
     else list.unshift(entry);
     if (!entry.dismissed) ids.add(entry.id);
@@ -295,7 +332,12 @@ export function addResults(
       ? db.results
       : {
           ...db.results,
-          [group]: { count: ids.size, ids: [...ids], criteria, date: day() },
+          [criteria?.visitors ? "visits" : group]: {
+            count: ids.size,
+            ids: [...ids],
+            criteria,
+            date: day(),
+          },
         },
   });
   return ids.size;
@@ -313,6 +355,7 @@ export const currentEventTopics = () =>
 export const eventIsVisible = (x: Entry, tags: string[]) =>
   x.group !== "events" ||
   (!x.dismissed &&
+    !forVisitors(x) &&
     eligible(x, db.criteria.events?.audience ?? db.profile.status) &&
     affinity(
       x,
@@ -379,4 +422,58 @@ export function calendarFile() {
     "END:VCALENDAR",
     "",
   ].join("\r\n");
+}
+
+// A rank-only refresh augments existing cards without overwriting the organizer's
+// original description, links, or an application that is already in progress.
+export function addRanked(items: Entry[], criteria: any) {
+  const pending: Entry[] = [];
+  const entries = [...db.entries];
+  let updated = false;
+  const norm = (value: string) =>
+    value?.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  for (const row of items) {
+    const i = entries.findIndex(
+      (x) =>
+        x.group === "events" &&
+        x.countryCode === row.countryCode &&
+        x.start === row.start &&
+        ((x.source && x.source === row.source) ||
+          [x.title, x.originalTitle, x.titleEn].some(
+            (t) => t && norm(t) === norm(row.title),
+          )),
+    );
+    if (i < 0) {
+      pending.push(row);
+      continue;
+    }
+    const old = entries[i];
+    const merged = {
+      ...old,
+      coreRank: row.coreRank || old.coreRank,
+      ccfRank: row.ccfRank || old.ccfRank,
+      dates: [
+        ...new Map(
+          [...(old.dates || []), ...(row.dates || [])].map((d) => [
+            d.label + d.date,
+            d,
+          ]),
+        ).values(),
+      ],
+      references: [
+        ...new Map(
+          [...(old.references || []), ...(row.references || [])].map((r) => [
+            r.url,
+            r,
+          ]),
+        ).values(),
+      ],
+    };
+    if (JSON.stringify(old) !== JSON.stringify(merged)) {
+      entries[i] = merged;
+      updated = true;
+    }
+  }
+  if (updated) patch({ entries });
+  if (pending.length) addResults("events", pending, criteria, undefined, true);
 }

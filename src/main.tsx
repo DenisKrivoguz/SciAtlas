@@ -1,3 +1,4 @@
+import { forVisitors } from "../desktop/eventPurpose.cjs";
 import { shortlist, localAdvice } from "./advisor";
 import { audienceOf } from "../desktop/audience.cjs";
 import { submissionDate } from "./submission";
@@ -16,6 +17,7 @@ import {
   Landmark,
   Globe2,
   Presentation,
+  Handshake,
   ClipboardList,
   Bookmark,
   BriefcaseBusiness,
@@ -101,6 +103,7 @@ const pages: any = {
   home: ["Обзор", Home],
   calendar: ["Календарь", CalendarDays],
   events: ["Конференции", Presentation],
+  visits: ["Мероприятия", Handshake],
   funds: ["Финансирование", Landmark],
   mobility: ["Мобильность", Globe2],
   applications: ["Мои заявки", ClipboardList],
@@ -113,7 +116,7 @@ const pages: any = {
 };
 const groups = [
   ["", "home", "calendar", "chat"],
-  ["Возможности", "events", "funds", "mobility"],
+  ["Возможности", "events", "visits", "funds", "mobility"],
   ["Моя работа", "applications", "trips", "favorites", "contacts"],
 ];
 function Welcome() {
@@ -291,7 +294,7 @@ function Composer() {
     if (!value.trim() || busy) return;
     const q = value.trim();
     const askEvents =
-      /конфер|тезис|выступ|доклад|симпозиум|мероприяти|опубликов|conference|abstract/i.test(
+      /кму|форум|выставк|спутник|конгресс|экспо|нетворк|конфер|тезис|выступ|доклад|симпозиум|мероприяти|опубликов|conference|abstract/i.test(
         q,
       );
     const roles = db.criteria.events?.audience ?? db.profile.status ?? "";
@@ -427,12 +430,56 @@ function SearchTime({ start }: { start: number }) {
 }
 function HomePage() {
   const tags = currentEventTopics();
-  const recent = db.entries.filter((x) => eventIsVisible(x, tags));
+
   const { open, go } = useUI();
-  const ready = db.entries.filter(
+  const today = day();
+  const relevant = db.entries.filter(
     (x) =>
-      (x.trip?.plan?.version === 2 && x.trip.plan.options.length) || x.proposal,
+      !x.dismissed &&
+      (!(x.end || x.start || x.deadline) ||
+        (x.end || x.start || x.deadline) >= today),
   );
+  const recent = relevant.filter(
+    (x) => !x.read && (forVisitors(x) || eventIsVisible(x, tags)),
+  );
+  const planned = relevant.filter(
+    (x) => x.star || x.calendar || x.application || x.trip,
+  );
+  const attention = planned
+    .map((x) => {
+      const due =
+        x.group === "events" && !forVisitors(x)
+          ? submissionDate(x)
+          : x.deadline;
+      const date =
+        due &&
+        due >= today &&
+        !/отправ|принят|отклон/i.test(x.application?.status || "")
+          ? due
+          : "";
+      const label =
+        date && date === x.abstractDue
+          ? "Тезисы"
+          : date && date === x.paperDue
+            ? "Статья"
+            : forVisitors(x)
+              ? "Регистрация"
+              : "Подача";
+      return { x, date, label };
+    })
+    .filter(
+      ({ x, date }) =>
+        x.changed ||
+        (date && Date.parse(date) - Date.parse(today) <= 30 * 86400000),
+    )
+    .sort(
+      (a, b) =>
+        Number(!!b.x.changed) - Number(!!a.x.changed) ||
+        a.date.localeCompare(b.date),
+    );
+  const preview = recent
+    .filter((x) => !attention.slice(0, 4).some((a) => a.x.id === x.id))
+    .slice(0, 3);
   return (
     <div className="overview">
       <div className="overviewmain">
@@ -453,66 +500,109 @@ function HomePage() {
               : "Научный поиск"}
           </h1>
         </div>
-        <div className="quick" aria-label="Разделы поиска">
-          {kinds.map((k, i) => {
-            const [label, Icon] = pages[k];
-            return (
-              <button key={k} className="line" onClick={() => go(k)}>
-                <span className={"symbol tone" + i}>
-                  <Icon />
-                </span>
-                <span className="grow">
-                  <b>{label}</b>
-                </span>
-                <small className="total">
-                  {recent.filter((x) => x.group === k).length || ""}
+        <div className="flex flex-col gap-2">
+          <h3>
+            {db.entries.length ? "Новые возможности" : "Поиск возможностей"}
+          </h3>
+          <div className="quick" aria-label="Разделы поиска">
+            {["events", "visits", "funds", "mobility"].map((k, i) => {
+              const [label, Icon] = pages[k],
+                count = recent.filter((x) =>
+                  k === "visits"
+                    ? forVisitors(x)
+                    : x.group === k && !forVisitors(x),
+                ).length;
+              return (
+                <button key={k} className="line" onClick={() => go(k)}>
+                  <span className={"symbol tone" + i}>
+                    <Icon />
+                  </span>
+                  <span className="grow">
+                    <b>{label}</b>
+                  </span>
+                  {count > 0 && <b className="blue">{count}</b>}
+                  <ChevronRight />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        {attention.length > 0 && (
+          <section>
+            <h3>Требуют внимания</h3>
+            {attention.slice(0, 4).map(({ x, date, label }) => (
+              <button
+                key={x.id}
+                className="line actionLine"
+                onClick={() => open(x.id)}
+              >
+                <span className="grow truncate">{displayTitle(x)}</span>
+                <small className="blue">
+                  {x.changed
+                    ? "Изменились условия"
+                    : label +
+                      " · " +
+                      (date === today ? "сегодня" : pretty(date))}
                 </small>
                 <ChevronRight />
               </button>
-            );
-          })}
-        </div>
-        {ready.length > 0 && (
-          <div>
-            <h3>От помощника</h3>
-            {ready.slice(0, 4).map((x) => (
-              <button
-                key={x.id}
-                className="line"
-                onClick={() => open(x.id, !!x.trip?.plan?.options?.length)}
-              >
-                <Check className="blue" />
-                <span>
-                  {x.trip?.plan?.version === 2 && x.trip.plan.options.length
-                    ? "Маршрут подобран"
-                    : "Темы подготовлены"}
-                  <small>{displayTitle(x)}</small>
-                </span>
-              </button>
             ))}
-          </div>
+          </section>
         )}
-        {recent.length > 0 ? (
-          <div>
-            <h3 className="mb-2">Недавние результаты</h3>
-            <Rows items={recent.slice(0, 4)} />
-          </div>
+        {planned.length > 0 && (
+          <section>
+            <h3>Мои планы</h3>
+            <div className="flex flex-wrap gap-2 mt-2">
+              {["applications", "trips", "favorites"].map((k) => {
+                const [label, Icon] = pages[k],
+                  total = planned.filter(
+                    (x) =>
+                      x[
+                        k === "trips"
+                          ? "trip"
+                          : k === "favorites"
+                            ? "star"
+                            : "application"
+                      ],
+                  ).length;
+                return total > 0 ? (
+                  <Button
+                    key={k}
+                    size="sm"
+                    variant="outline"
+                    onClick={() => go(k)}
+                  >
+                    <Icon data-icon="inline-start" />
+                    {label} · {total}
+                  </Button>
+                ) : null;
+              })}
+            </div>
+          </section>
+        )}
+        {preview.length > 0 ? (
+          <section>
+            <h3 className="mb-2">Новые результаты</h3>
+            <Rows items={preview} />
+          </section>
         ) : (
-          <button className="profileRow" onClick={() => go("profile")}>
-            <BookOpen />
-            <span>
-              <b>Публикации и научные интересы</b>
-              <small>
-                {db.papers.length || allTags().length
-                  ? "Работ · " +
-                    db.papers.length +
-                    "    Тем · " +
-                    allTags().length
-                  : "Добавьте свои статьи, чтобы подобрать темы поиска"}
-              </small>
-            </span>
-            <ChevronRight className="ml-auto" />
-          </button>
+          !db.entries.length && (
+            <button className="profileRow" onClick={() => go("profile")}>
+              <BookOpen />
+              <span>
+                <b>Публикации и научные интересы</b>
+                <small>
+                  {db.papers.length || allTags().length
+                    ? "Работ · " +
+                      db.papers.length +
+                      "    Тем · " +
+                      allTags().length
+                    : "Добавьте свои статьи, чтобы подобрать темы поиска"}
+                </small>
+              </span>
+              <ChevronRight className="ml-auto" />
+            </button>
+          )
         )}
         <Composer />
       </div>
@@ -701,6 +791,8 @@ function Page({ page }) {
           )}
         </>
       );
+    case "visits":
+      return <Explore group="events" visitors key="visits" />;
     case "trips":
       return <Trips />;
     case "applications":
@@ -843,7 +935,9 @@ function App() {
   useEffect(() => {
     let disposed = false,
       running = false;
-    const checkGroup = async (group: "events" | "funds") => {
+    const checkGroup = async (
+      group: "events" | "funds" | "visits" | "mobility",
+    ) => {
       const mode = db.settings.refresh || "daily";
       const last = db.results[group]?.criteria;
       const key = group + "Checked";
@@ -862,7 +956,8 @@ function App() {
         ...saved,
         audience: saved.audience ?? db.profile.status ?? "",
         countries: saved.countries || last.countries || ["RU"],
-        group,
+        group: group === "visits" ? "events" : group,
+        visitors: group === "visits",
         region: group === "funds" ? (saved.region ?? last.region) : "",
         extra: group === "funds" ? saved.extra : "",
         topics: saved.manualTopics ? saved.topics || [] : allTags(),
@@ -886,7 +981,14 @@ function App() {
       try {
         const rows = await api.refreshEvents(criteria);
         if (disposed || db.settings.refresh === "off") return;
-        if (rows.length) addResults(group, rows, criteria, undefined, true);
+        if (rows.length)
+          addResults(
+            group === "visits" ? "events" : group,
+            rows,
+            criteria,
+            undefined,
+            true,
+          );
         patch({ settings: { ...db.settings, [key]: day() } });
       } catch {
         refreshed.current.delete(group);
@@ -898,6 +1000,8 @@ function App() {
       try {
         await checkGroup("events");
         await checkGroup("funds");
+        await checkGroup("visits");
+        await checkGroup("mobility");
       } finally {
         running = false;
       }
@@ -1033,6 +1137,7 @@ function App() {
       (mode === "trip" && !input.assistant) ||
       (mode === "search" &&
         (input.group === "events" ||
+          input.group === "mobility" ||
           (input.group === "funds" &&
             input.countries?.includes("RU") &&
             ["", "Все виды", "Гранты"].includes(input.type || "") &&
@@ -1094,7 +1199,12 @@ function App() {
   function nav(k) {
     const [label, Icon] = pages[k];
     const n = data.entries.filter(
-      (x) => x.group === k && !x.read && eventIsVisible(x, visibleTopics),
+      (x) =>
+        !x.dismissed &&
+        !x.read &&
+        (k === "visits"
+          ? forVisitors(x)
+          : x.group === k && eventIsVisible(x, visibleTopics)),
     ).length;
     return (
       <SidebarMenuItem key={k}>
@@ -1381,6 +1491,7 @@ function App() {
                 <>
                   {page !== "home" &&
                     page !== "trips" &&
+                    page !== "visits" &&
                     !kinds.includes(page as Kind) && (
                       <h1 className="mb-5">{pages[page][0]}</h1>
                     )}

@@ -1,4 +1,4 @@
-import { run, directStream, status } from "../desktop/engine.cjs";
+import { rankEvents, run, directStream, status } from "../desktop/engine.cjs";
 import { exchange } from "../desktop/exchange.cjs";
 import { find } from "../desktop/travel.cjs";
 import { inspect } from "../desktop/facts.cjs";
@@ -95,10 +95,9 @@ window.atlas = {
   refreshTrip: (input) =>
     find(input, AbortSignal.timeout(input.arriveBefore ? 94000 : 42000)),
   refreshEvents: async (input) => {
-    const criteria =
-      input.group === "funds"
-        ? input
-        : { ...input, group: "events", region: "", extra: "" };
+    const criteria = ["funds", "mobility"].includes(input.group)
+      ? input
+      : { ...input, group: "events", region: "", extra: "" };
     const events = [];
     await directStream(
       criteria,
@@ -109,6 +108,7 @@ window.atlas = {
     );
     return events;
   },
+  rankEvents,
   eventFacts: async ({ source, references }) => {
     let { docs, ...facts } = await inspect(
       source,

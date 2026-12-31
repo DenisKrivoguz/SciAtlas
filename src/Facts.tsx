@@ -1,3 +1,4 @@
+import { authorModes } from "../desktop/decision.cjs";
 import { eventNames } from "./eventText";
 import { useUI } from "./ui";
 import { change, db } from "./model";
@@ -10,6 +11,7 @@ import {
   Files,
 } from "lucide-react";
 import React from "react";
+import { publicationPrice } from "../desktop/proceedings.cjs";
 import { eventFees } from "../desktop/eventFees.cjs";
 import { Entry, pretty, day } from "./model";
 import { flag, nation } from "./choices";
@@ -336,6 +338,34 @@ function stage(s: string) {
   if (/оплат|взнос/i.test(s)) return "Оплата";
   return s;
 }
+function Proceedings({ x }: { x: Entry }) {
+  const p = x.proceedings;
+  if (!p) return null;
+  const facts = Object.values(p).filter(Boolean);
+  const quotes = [...new Set(facts.map((f) => f.quote))].join("\n\n");
+  const sources = [
+    ...new Set(facts.map((f) => f.url).filter((u) => /^https?:\/\//i.test(u))),
+  ];
+  const charge = publicationPrice(p, db.exchange, x.countryCode);
+  return (
+    <div>
+      <span>Публикация</span>
+      <div className="paperTerms">
+        {p.kind && <strong>{p.kind.value}</strong>}
+        {charge && <strong className="blue">{charge}</strong>}
+        {p.shipping && <span>Пересылка {p.shipping.value}</span>}
+        {p.release && <span>Выход ≈ {p.release.value}</span>}
+        <Hint text={quotes} label="Условия публикации в источнике" />
+        {sources.map((url, i) => (
+          <Link url={url} key={url}>
+            {/\.pdf(?:$|[?#&])/i.test(url) ? "PDF" : "Источник"}
+            {sources.length > 1 ? " " + (i + 1) : ""}
+          </Link>
+        ))}
+      </div>
+    </div>
+  );
+}
 function EventFacts({ x }: { x: Entry }) {
   const host = organizer(x);
   const location = city(x);
@@ -360,7 +390,7 @@ function EventFacts({ x }: { x: Entry }) {
     db.exchange,
     x.countryCode,
   );
-  const format = participation(x.attendance);
+  const format = participation(authorModes(x).join(" и "));
   const period =
     x.start &&
     (x.end && x.end > x.start
@@ -394,6 +424,15 @@ function EventFacts({ x }: { x: Entry }) {
       : []),
   ]
     .map((d) => ({ ...d, label: stage(d.label) }))
+    .filter(
+      (d) =>
+        !(
+          x.paperDue &&
+          /основн.{1,5}трек|main track/i.test(x.deadlineLabel || "") &&
+          d.date > x.paperDue &&
+          /^(Аннотация|Полная статья)$/.test(d.label)
+        ),
+    )
     .filter(
       (d, i, all) =>
         d.date &&
@@ -483,6 +522,7 @@ function EventFacts({ x }: { x: Entry }) {
             </div>
           </div>
         )}
+        <Proceedings x={x} />
         {x.fees && (
           <div>
             <span>Оргвзнос</span>
@@ -502,7 +542,7 @@ function EventFacts({ x }: { x: Entry }) {
         )}
         {info && (
           <div>
-            <span>Публикации</span>
+            <span>{bases(x.indexing) ? "Индексация" : "Издание"}</span>
             <div>
               <strong>
                 {codes || (x.ieeeRole ? "IEEE" : "Условия публикации")}

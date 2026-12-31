@@ -13,6 +13,11 @@ async function launch() {
     timeout: 15000,
   });
   const p = await app.firstWindow();
+  // The persistence assertions count only the fixtures, not live catalogues.
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("refreshEvents");
+    ipcMain.handle("refreshEvents", () => []);
+  });
   const actual = await app.evaluate(({ app }) => app.getPath("userData"));
   if (fs.realpathSync(actual) !== fs.realpathSync(dir)) {
     await app.close();
@@ -152,6 +157,10 @@ try {
     .getByRole("button", { name: "Добавить", exact: true })
     .click();
   await btn("Подготовить заявку");
+  await p
+    .locator("dialog")
+    .getByLabel("Участие", { exact: true })
+    .selectOption("Очное");
   await p.getByText("Создать план поездки").click();
   await btn("Создать черновик");
   await btn("Фильтры поездки");
@@ -306,10 +315,27 @@ try {
   await p.getByRole("button", { name: "Скачать Qwen3 4B" }).waitFor();
   await snap("settings");
   await btn("Мобильность");
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("run");
+    ipcMain.handle("run", (_, task) => ({
+      items: [
+        {
+          title: "Стажировка без модели",
+          kind: "Стажировка",
+          source: "https://example.org/internship",
+          countryCode: task.input.countries[0],
+          place: "Дубна",
+          host: "Вуз",
+          evidence: "Стажировка",
+          start: "",
+          end: "",
+          deadline: "",
+        },
+      ],
+    }));
+  });
   await btn("Найти");
-  await p
-    .getByText("Скачайте Qwen или выберите ChatGPT", { exact: true })
-    .waitFor();
+  await p.getByText("Стажировка без модели", { exact: true }).first().waitFor();
   await btn("Личный кабинет");
   await snap("profileSmall");
   await app.evaluate(({ ipcMain }) => {
@@ -358,13 +384,13 @@ try {
   await app.evaluate(({ ipcMain }) => {
     ipcMain.removeHandler("checkUpdate");
     ipcMain.handle("checkUpdate", () => ({
-      version: "0.8.13",
+      version: "0.8.14",
       size: 128000000,
     }));
   });
   await btn("Настройки");
   await btn("Проверить обновления");
-  await p.getByRole("button", { name: /Скачать 0.8.13/ }).waitFor();
+  await p.getByRole("button", { name: /Скачать 0.8.14/ }).waitFor();
   await p.getByText("Проверять обновления при запуске").click();
   await snap("updates8");
   const about = p.getByRole("region", { name: "О приложении" });
@@ -572,10 +598,10 @@ try {
   await infoFee.click();
   await bubble.waitFor({ state: "hidden" });
   await p.getByRole("button", { name: "Сборник и индексация" }).hover();
-  await p
-    .getByText(/заявлено организатором/)
-    .last()
-    .waitFor();
+  const indexingBubble = p
+    .locator(".factBubble:popover-open")
+    .filter({ hasText: /заявлено организатором/ });
+  await indexingBubble.waitFor();
   await p.keyboard.press("Escape");
   await p.keyboard.press("Escape");
   await btn("Найти");
@@ -640,7 +666,10 @@ try {
   await p.getByText("Мои поездки", { exact: true }).first().waitFor();
   let data = await p.evaluate(() => window.atlas.load());
   assert.ok(!data.results.funds.criteria.topics.includes("Климатология"));
-  await btn("Мобильность");
+  await p
+    .locator("nav")
+    .getByRole("button", { name: /Мобильность/ })
+    .click();
   await btn("Фильтры");
   assert.equal(await count(), 0);
   await p
@@ -657,7 +686,11 @@ try {
   assert.equal(data.peers.length, 1);
   assert.equal(data.metrics.OpenAlex.h, 12);
   assert.deepEqual(data.criteria.events.countries, ["RU"]);
-  assert.equal(data.entries.length, 4);
+  assert.equal(data.entries.filter((x) => x.group !== "mobility").length, 4);
+  assert.deepEqual(
+    data.entries.filter((x) => x.group === "mobility").map((x) => x.title),
+    ["Стажировка без модели"],
+  );
   assert.equal(
     data.entries.find((x) => x.trip).trip.expenses["Проживание"],
     "13500",

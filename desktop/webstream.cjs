@@ -37,6 +37,28 @@ function topicQueries(input, job, base) {
   const local = require("./topicMatch.cjs");
   const translated = topics.map((t) => local.nativeTopic(t, job.code) || t);
   const priority = [];
+  const formats =
+    job.code === "RU"
+      ? {
+          онлайн: "конференция онлайн-доклад",
+          заочно: "заочное участие публикация тезисов",
+          очно: "очная конференция",
+        }
+      : {
+          онлайн: "conference virtual presentation call for abstracts",
+          заочно: "conference publication without presentation",
+          очно: "in-person conference call for papers",
+        };
+  for (const mode of input.participation === "remote"
+    ? ["онлайн", "заочно"]
+    : [input.participation]) {
+    if (formats[mode])
+      priority.push(
+        [job.country, translated[0], formats[mode], year]
+          .filter(Boolean)
+          .join(" "),
+      );
+  }
   if (job.code === "RU") {
     for (const t of topics)
       priority.push(

@@ -9,7 +9,7 @@ const vocabulary = new Map([
   ],
   [
     "Искусственный интеллект",
-    /искусственн\S* интеллект|машинн\S* обучен|нейросет|\bai\b|(?:^|[^а-я])ии(?:$|[^а-я])|artificial intelligence|machine learning|deep learning|geoai|random forest|neural network/iu,
+    /искусственн\S* интеллект|машинн\S* обучен|нейросет|\bai\b|(?:^|[^а-я])ии(?:$|[^а-я])|artificial intelligence|machine learning|deep learning|geoai|random forest|neural network|computer vision|компьютерн\S* зрени|pattern recognition|распознаван\S* образов|multi[- ]?agent systems|многоагентн\S* систем|计算机视觉/iu,
   ],
   [
     "Гидрология",
@@ -246,7 +246,10 @@ function affinity(row, tags = [], primary = []) {
   const focus = strong.length ? strong : tags;
   const direct =
     title.some((t) => focus.includes(t)) ||
-    (!primary.length && title.some((t) => ["ГИС", "ДЗЗ"].includes(t))) ||
+    (!primary.length &&
+      title.some((t) =>
+        ["ГИС", "ДЗЗ", "Искусственный интеллект"].includes(t),
+      )) ||
     (hits.some((t) => focus.includes(t)) &&
       hits.length >= 2 &&
       (!title.length || title.some((t) => !secondary.includes(t))));

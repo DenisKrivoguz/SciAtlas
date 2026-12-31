@@ -277,6 +277,7 @@ async function* expand(rows, signal, input, read = inspect, seen = new Set()) {
           const proof = passage(main.body, input).split(" … ")[0].slice(0, 560);
           row.evidence = [row.evidence, proof].join(" ");
           for (const k of [
+            "proceedings",
             "fees",
             "languages",
             "indexing",

@@ -147,10 +147,9 @@ app.whenReady().then(() => {
     if (checking) return [];
     checking = true;
     try {
-      const criteria =
-        input.group === "funds"
-          ? input
-          : { ...input, group: "events", region: "", extra: "" };
+      const criteria = ["funds", "mobility"].includes(input.group)
+        ? input
+        : { ...input, group: "events", region: "", extra: "" };
       const events = [];
       await engine.directStream(
         criteria,
@@ -167,6 +166,7 @@ app.whenReady().then(() => {
       checking = false;
     }
   });
+  handle("rankEvents", engine.rankEvents);
   handle("eventFacts", async ({ source, references }) => {
     const { docs, ...f } = await require("./facts.cjs").inspect(
       source,

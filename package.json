@@ -1,7 +1,7 @@
 {
   "name": "sciatlas",
   "productName": "SciQuest",
-  "version": "0.8.12",
+  "version": "0.8.14",
   "author": "SciQuest",
   "description": "Конференции, гранты и научные поездки",
   "private": true,
@@ -60,5 +60,8 @@
       "category": "public.app-category.productivity",
       "identity": null
     }
+  },
+  "dependencies": {
+    "unpdf": "3.1.0"
   }
 }

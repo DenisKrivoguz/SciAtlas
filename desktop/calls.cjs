@@ -188,4 +188,37 @@ async function calls(input, signal, read, accept, missed) {
     }),
   );
 }
-module.exports = { calls, computer, easy };
+
+// Download the public index once. Never send the profile, topics or filters to CCF DDL.
+let cached, loading;
+async function rankIndex() {
+  if (cached && Date.now() - cached.time < 15 * 60000) return cached.json;
+  if (!loading)
+    loading = (async () => {
+      const r = await fetch(ccf, { signal: AbortSignal.timeout(14000) });
+      if (!r.ok) throw Error("CCF DDL");
+      const json = await r.text();
+      const series = json.length <= 10000000 && JSON.parse(json);
+      if (!Array.isArray(series) || !series.length) throw Error("CCF DDL");
+      cached = { json, time: Date.now() };
+      return json;
+    })().finally(() => {
+      loading = undefined;
+    });
+  return loading;
+}
+async function rankedCalls(input, read = rankIndex) {
+  if (
+    !["A", "A*", "ccfA", "top"].includes(input?.rank) ||
+    !input.countries?.length ||
+    !input.from ||
+    !input.to ||
+    input.from > input.to
+  )
+    return [];
+  const json = await read();
+  return computer(json, input).filter((x) =>
+    require("./participation.cjs").ranked(x, input.rank),
+  );
+}
+module.exports = { calls, computer, easy, rankedCalls };

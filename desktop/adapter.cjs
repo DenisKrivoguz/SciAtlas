@@ -155,6 +155,7 @@ function adapt(data, input, job) {
               sourceUrl: x.sourceUrl || x.source,
             })
           : "",
+        proceedings: x.proceedings,
         fees: fees.join("\n") || txt(x.fees) || x.fee,
         indexing: [
           ...new Set(

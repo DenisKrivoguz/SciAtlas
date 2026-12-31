@@ -1,5 +1,36 @@
+// Merged sources sometimes include calls from several tracks. Keep their dates
+// for inspection, but do not reopen the main track on a later abstract deadline.
+export function reconcileTrack(x) {
+  if (
+    !x.paperDue ||
+    !x.abstractDue ||
+    x.abstractDue <= x.paperDue ||
+    !Array.isArray(x.dates)
+  )
+    return x;
+  const earlier = x.dates
+    .filter(
+      (d) =>
+        /^(?:аннотация|abstract(?: submission)?)$/i.test(d?.label) &&
+        /^\d{4}-\d\d-\d\d$/.test(d.date) &&
+        d.date <= x.paperDue,
+    )
+    .map((d) => d.date)
+    .sort()
+    .at(-1);
+  if (!earlier) return x;
+  return {
+    ...x,
+    abstractDue: earlier,
+    ...(x.deadline === x.abstractDue &&
+    /основн.{1,5}трек|main track/i.test(x.deadlineLabel)
+      ? { deadline: x.paperDue }
+      : {}),
+  };
+}
 // Registration for listeners, payment and notification dates are not paper deadlines.
 export function submissionDate(x) {
+  x = reconcileTrack(x);
   const valid = (s) =>
     typeof s === "string" &&
     /^\d{4}-\d\d-\d\d$/.test(s) &&
